@@ -28,7 +28,7 @@ import {
 } from '@vcmap-cesium/engine';
 import type { Coordinate } from 'ol/coordinate.js';
 import { check, maybe } from '@vcsuite/check';
-import { parseBoolean, parseInteger, parseNumber } from '@vcsuite/parsers';
+import { parseBoolean, parseNumber } from '@vcsuite/parsers';
 import type {
   BaseCesiumMapOptions,
   CesiumVisualisationType,
@@ -127,10 +127,6 @@ export type CesiumMapOptions = BaseCesiumMapOptions & {
    */
   enableLightning?: boolean;
   /**
-   * the tilecache size of cesium terrain and tile layer
-   */
-  tileCacheSize?: number;
-  /**
    * activates webGL antialiasing (not every Browser respects this value)
    */
   webGLaa?: boolean;
@@ -206,7 +202,6 @@ class CesiumMap extends BaseCesiumMap {
     return {
       ...BaseCesiumMap.getDefaultOptions(),
       enableLightning: true,
-      tileCacheSize: 1,
       webGLaa: false,
       cameraLimiter: undefined,
       globeColor: '#3f47cc',
@@ -235,8 +230,6 @@ class CesiumMap extends BaseCesiumMap {
   private _dataSourceClocks: DataSourceClock[] = [];
 
   enableLightning: boolean;
-
-  tileCacheSize: number;
 
   defaultJDate: JulianDate;
 
@@ -285,11 +278,6 @@ class CesiumMap extends BaseCesiumMap {
     this.enableLightning = parseBoolean(
       options.enableLightning,
       defaultOptions.enableLightning,
-    );
-
-    this.tileCacheSize = parseInteger(
-      options.tileCacheSize,
-      defaultOptions.tileCacheSize,
     );
 
     this.defaultJDate = JulianDate.fromDate(new Date(2014, 6, 20, 13, 0, 0, 0));
@@ -416,7 +404,6 @@ class CesiumMap extends BaseCesiumMap {
         contextOptions,
       });
 
-      cesiumWidget.scene.globe.tileCacheSize = this.tileCacheSize;
       cesiumWidget.scene.globe.baseColor = this.globeColor;
 
       this.dataSourceDisplay = new DataSourceDisplay({
@@ -870,10 +857,6 @@ class CesiumMap extends BaseCesiumMap {
 
     if (this.enableLightning !== defaultOptions.enableLightning) {
       config.enableLightning = this.enableLightning;
-    }
-
-    if (this.tileCacheSize !== defaultOptions.tileCacheSize) {
-      config.tileCacheSize = this.tileCacheSize;
     }
 
     if (this.webGLaa !== defaultOptions.webGLaa) {

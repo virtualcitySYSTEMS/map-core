@@ -28,7 +28,7 @@ import {
   PointerEventType,
   PointerKeyType,
 } from '../../../src/interaction/interactionType.js';
-import { replaceRequestAnimationFrame } from '../helpers/helpers.js';
+import MapState from '../../../src/map/mapState.js';
 
 /**
  * Stubs the orientation of a panorama image and its matrices, the same way createPanoramaImage builds them.
@@ -65,13 +65,15 @@ describe('panoramaCameraController', () => {
   let destroyImage: () => void;
   let controller: PanoramaCameraController;
   let sandbox: sinon.SinonSandbox;
-  let requestAnimationFrameStub: {
-    tick: () => void;
-    cleanup: () => void;
+  /**
+   * renders a frame: the controller is updated in the scenes preUpdate
+   */
+  const tick = (): void => {
+    const { scene } = map.getCesiumWidget();
+    scene.preUpdate.raiseEvent(scene);
   };
 
   beforeEach(async () => {
-    requestAnimationFrameStub = replaceRequestAnimationFrame();
     map = getPanoramaMap();
     sandbox = sinon.createSandbox();
     controller = map.panoramaCameraController;
@@ -90,7 +92,6 @@ describe('panoramaCameraController', () => {
   });
 
   afterEach(() => {
-    requestAnimationFrameStub.cleanup();
     map.destroy();
     destroyImage();
     sandbox.restore();
@@ -191,8 +192,8 @@ describe('panoramaCameraController', () => {
         pointer: PointerKeyType.ALL,
         pointerEvent: PointerEventType.MOVE,
       });
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
+      tick();
+      tick();
 
       expect(camera.pitch).to.be.closeTo(MAX_PITCH, CesiumMath.EPSILON8);
     });
@@ -222,8 +223,8 @@ describe('panoramaCameraController', () => {
         multipleTouch: false,
         pointerEvent: PointerEventType.MOVE,
       });
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
+      tick();
+      tick();
 
       expect(camera.pitch).to.be.closeTo(MIN_PITCH, CesiumMath.EPSILON8);
     });
@@ -253,8 +254,8 @@ describe('panoramaCameraController', () => {
         pointerEvent: PointerEventType.MOVE,
       });
 
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
+      tick();
+      tick();
 
       expect(camera.heading).to.be.closeTo(
         CesiumMath.PI + 3 * CesiumMath.PI_OVER_FOUR,
@@ -283,8 +284,8 @@ describe('panoramaCameraController', () => {
           multipleTouch: false,
           pointerEvent: PointerEventType.MOVE,
         });
-        requestAnimationFrameStub.tick();
-        requestAnimationFrameStub.tick();
+        tick();
+        tick();
         map.pointerInteractionEvent.raiseEvent({
           map,
           windowPosition: new Cartesian2(80, 35),
@@ -294,7 +295,7 @@ describe('panoramaCameraController', () => {
           pointerEvent: PointerEventType.UP,
         });
         for (let i = 0; i < 61; i++) {
-          requestAnimationFrameStub.tick();
+          tick();
         }
         return new HeadingPitchRoll(camera.heading, camera.pitch, camera.roll);
       };
@@ -333,7 +334,7 @@ describe('panoramaCameraController', () => {
         multipleTouch: false,
         pointerEvent: PointerEventType.DOWN,
       });
-      requestAnimationFrameStub.tick();
+      tick();
 
       map.pointerInteractionEvent.raiseEvent({
         map,
@@ -343,7 +344,7 @@ describe('panoramaCameraController', () => {
         multipleTouch: false,
         pointerEvent: PointerEventType.MOVE,
       });
-      requestAnimationFrameStub.tick();
+      tick();
 
       map.pointerInteractionEvent.raiseEvent({
         map,
@@ -353,15 +354,69 @@ describe('panoramaCameraController', () => {
         multipleTouch: false,
         pointerEvent: PointerEventType.UP,
       });
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
+      tick();
+      tick();
+      tick();
+      tick();
+      tick();
 
       expect(camera.heading).to.be.lessThan(
         CesiumMath.PI + 3 * CesiumMath.PI_OVER_FOUR - 0.1,
       );
+    });
+  });
+
+  describe('frame updates', () => {
+    /**
+     * drags from left to right and releases, leaving inertia to run out
+     */
+    function dragAndRelease(): void {
+      map.pointerInteractionEvent.raiseEvent({
+        map,
+        windowPosition: new Cartesian2(0, 25),
+        key: ModificationKeyType.NONE,
+        pointer: PointerKeyType.LEFT,
+        multipleTouch: false,
+        pointerEvent: PointerEventType.DOWN,
+      });
+      map.pointerInteractionEvent.raiseEvent({
+        map,
+        windowPosition: new Cartesian2(100, 50),
+        key: ModificationKeyType.NONE,
+        pointer: PointerKeyType.ALL,
+        multipleTouch: false,
+        pointerEvent: PointerEventType.MOVE,
+      });
+      tick();
+      map.pointerInteractionEvent.raiseEvent({
+        map,
+        windowPosition: new Cartesian2(100, 50),
+        key: ModificationKeyType.NONE,
+        pointer: PointerKeyType.LEFT,
+        multipleTouch: false,
+        pointerEvent: PointerEventType.UP,
+      });
+    }
+
+    it('should no longer move the camera, once the controller is destroyed', () => {
+      const { camera } = map.getCesiumWidget();
+      camera.setView({ orientation: { heading: CesiumMath.PI } });
+      controller.destroy();
+      dragAndRelease();
+      tick();
+      expect(camera.heading).to.equal(CesiumMath.PI);
+    });
+
+    it('should stop the inertia, if the map is deactivated', () => {
+      const { camera } = map.getCesiumWidget();
+      camera.setView({ orientation: { heading: 0 } });
+      dragAndRelease();
+      tick();
+      map.stateChanged.raiseEvent(MapState.INACTIVE);
+      const { heading } = camera;
+      tick();
+      tick();
+      expect(camera.heading).to.be.closeTo(heading, CesiumMath.EPSILON10);
     });
   });
 
@@ -397,11 +452,11 @@ describe('panoramaCameraController', () => {
         pointerEvent: PointerEventType.MOVE,
       });
 
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
+      tick();
+      tick();
+      tick();
+      tick();
+      tick();
       expect(camera.heading).to.equal(CesiumMath.PI);
     });
 
@@ -445,11 +500,11 @@ describe('panoramaCameraController', () => {
         pointerEvent: PointerEventType.MOVE,
       });
 
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
-      requestAnimationFrameStub.tick();
+      tick();
+      tick();
+      tick();
+      tick();
+      tick();
       expect(camera.heading).to.equal(CesiumMath.PI);
     });
   });

@@ -4,6 +4,9 @@ import {
   CesiumWidget,
   ShadowMode,
   Math as CesiumMath,
+  BoundingSphere,
+  Ellipsoid,
+  Rectangle,
   type Cesium3DTileset,
 } from '@vcmap-cesium/engine';
 import type { Coordinate } from 'ol/coordinate.js';
@@ -40,7 +43,16 @@ export type PanoramaMapOptions = BaseCesiumMapOptions & {
    * The default field of view in degrees when loading a new image.
    */
   defaultFov?: number;
+  /**
+   * Radius in meters around the current image in which terrain is loaded, defaults to 200 m. Use -1 to load terrain without a limit.
+   */
+  terrainRadius?: number;
 };
+
+/**
+ * Default radius in meters around the current image in which terrain is loaded.
+ */
+const DEFAULT_TERRAIN_RADIUS = 200;
 
 export default class PanoramaMap extends BaseCesiumMap {
   static get className(): string {
@@ -60,6 +72,8 @@ export default class PanoramaMap extends BaseCesiumMap {
         'TerrainLayer',
       ],
       defaultFov: 90,
+      terrainRadius: DEFAULT_TERRAIN_RADIUS,
+      tileCacheSize: 500,
     };
   }
 
@@ -90,6 +104,8 @@ export default class PanoramaMap extends BaseCesiumMap {
 
   private _defaultFov = 90;
 
+  private _terrainRadius = DEFAULT_TERRAIN_RADIUS;
+
   constructor(options: PanoramaMapOptions) {
     const defaultOptions = PanoramaMap.getDefaultOptions();
     super({ ...defaultOptions, ...options });
@@ -101,6 +117,42 @@ export default class PanoramaMap extends BaseCesiumMap {
       options.defaultFov,
       defaultOptions.defaultFov,
     );
+    this._terrainRadius = parseNumber(
+      options.terrainRadius,
+      defaultOptions.terrainRadius,
+    );
+  }
+
+  /**
+   * Radius in meters around the current image in which terrain is loaded, -1 means no limit.
+   */
+  get terrainRadius(): number {
+    return this._terrainRadius;
+  }
+
+  set terrainRadius(radius: number) {
+    if (Number.isFinite(radius) && this._terrainRadius !== radius) {
+      this._terrainRadius = radius;
+      this._updateTerrainLimit();
+    }
+  }
+
+  /**
+   * Restricts the globe to the terrain radius around the current image, if there is an image and a limit.
+   */
+  private _updateTerrainLimit(): void {
+    if (!this._cesiumWidget) {
+      return;
+    }
+    const { globe } = this._cesiumWidget.scene;
+    if (this._currentImage && this._terrainRadius >= 0) {
+      globe.cartographicLimitRectangle = Rectangle.fromBoundingSphere(
+        new BoundingSphere(this._currentImage.position, this._terrainRadius),
+        Ellipsoid.WGS84,
+      );
+    } else {
+      globe.cartographicLimitRectangle = Rectangle.clone(Rectangle.MAX_VALUE);
+    }
   }
 
   get currentPanoramaImage(): PanoramaImage | undefined {
@@ -196,6 +248,7 @@ export default class PanoramaMap extends BaseCesiumMap {
 
       this.initialized = true;
       this._initializeCesiumWidget(cesiumWidget);
+      this._updateTerrainLimit();
 
       this._imageView = createPanoramaImageView(
         this,
@@ -420,6 +473,7 @@ export default class PanoramaMap extends BaseCesiumMap {
       this._currentImage = image;
       currentImage?.destroy();
       this._updateDepthInformation();
+      this._updateTerrainLimit();
       this.currentImageChanged.raiseEvent(image);
     }
   }
@@ -442,6 +496,10 @@ export default class PanoramaMap extends BaseCesiumMap {
       : this._defaultFov;
     if (defaultFov !== defaultOptions.defaultFov) {
       config.defaultFov = defaultFov;
+    }
+
+    if (this._terrainRadius !== defaultOptions.terrainRadius) {
+      config.terrainRadius = this._terrainRadius;
     }
 
     return config;

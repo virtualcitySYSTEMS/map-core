@@ -11,6 +11,7 @@ import {
 } from '@vcmap-cesium/engine';
 import { windowPositionToImageSpherical } from './fieldOfView.js';
 import type PanoramaMap from '../map/panoramaMap.js';
+import MapState from '../map/mapState.js';
 import type { PanoramaImage } from './panoramaImage.js';
 import {
   PointerEventType,
@@ -127,24 +128,28 @@ export function createPanoramaCameraController(
     leftDown: false,
   };
 
-  map.pointerInteractionEvent.addEventListener((event) => {
-    if (event.pointer === PointerKeyType.LEFT) {
-      if (event.pointerEvent === PointerEventType.DOWN) {
-        pointerInput.leftDown = true;
-        // set the spherical position of the pointer on the sphere here.
+  const pointerListener = map.pointerInteractionEvent.addEventListener(
+    (event) => {
+      if (event.pointer === PointerKeyType.LEFT) {
+        if (event.pointerEvent === PointerEventType.DOWN) {
+          pointerInput.leftDown = true;
+          // set the spherical position of the pointer on the sphere here.
+          pointerInput.position = event.windowPosition.clone(
+            pointerInput.position,
+          );
+          pointerInput.startPosition = event.windowPosition.clone(
+            pointerInput.startPosition,
+          );
+        } else {
+          pointerInput.leftDown = false;
+        }
+      } else if (event.pointerEvent === PointerEventType.MOVE) {
         pointerInput.position = event.windowPosition.clone(
           pointerInput.position,
         );
-        pointerInput.startPosition = event.windowPosition.clone(
-          pointerInput.startPosition,
-        );
-      } else {
-        pointerInput.leftDown = false;
       }
-    } else if (event.pointerEvent === PointerEventType.MOVE) {
-      pointerInput.position = event.windowPosition.clone(pointerInput.position);
-    }
-  });
+    },
+  );
 
   let yInertia = 0;
   let xInertia = 0;
@@ -181,8 +186,20 @@ export function createPanoramaCameraController(
     currentImage = image;
     setLocalFrame(image);
   });
-  let animationFrameHandle: number;
-  const loop = (): void => {
+  // stop any running inertia and drag, if the map is deactivated. Otherwise, they would continue on re-activation.
+  const stateListener = map.stateChanged.addEventListener((state) => {
+    if (state === MapState.INACTIVE) {
+      decay = DECAY_FRAMES;
+      pointerInput.leftDown = false;
+    }
+  });
+
+  /**
+   * Applies pointer drag & inertia to the camera. Runs in the scene's preUpdate, so camera changes
+   * are rendered in the same frame and the canvas size is read before any DOM changes of the frame
+   * (a separate requestAnimationFrame loop runs after the UI has updated the DOM and forces a reflow).
+   */
+  const update = (): void => {
     if (
       currentImage &&
       enabled &&
@@ -229,9 +246,8 @@ export function createPanoramaCameraController(
         ensurePitch();
       }
     }
-    animationFrameHandle = requestAnimationFrame(loop);
   };
-  loop();
+  const preUpdateListener = widget.scene.preUpdate.addEventListener(update);
 
   function panoZoom(event: number, step = 0.1, center?: Cartesian2): void {
     let startImagePosition: [number, number] | undefined;
@@ -308,8 +324,19 @@ export function createPanoramaCameraController(
       }
     },
     destroy(): void {
-      cancelAnimationFrame(animationFrameHandle);
+      preUpdateListener();
+      stateListener();
       imageListener();
+      pointerListener();
+      map.screenSpaceEventHandler?.removeInputAction(
+        ScreenSpaceEventType.WHEEL,
+      );
+      map.screenSpaceEventHandler?.removeInputAction(
+        ScreenSpaceEventType.PINCH_START,
+      );
+      map.screenSpaceEventHandler?.removeInputAction(
+        ScreenSpaceEventType.PINCH_MOVE,
+      );
     },
   };
 }

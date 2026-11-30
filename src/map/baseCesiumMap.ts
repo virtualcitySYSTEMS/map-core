@@ -21,7 +21,7 @@ import {
   ScreenSpaceEventType,
   type TerrainProvider,
 } from '@vcmap-cesium/engine';
-import { parseBoolean } from '@vcsuite/parsers';
+import { parseBoolean, parseInteger } from '@vcsuite/parsers';
 import type { Coordinate } from 'ol/coordinate.js';
 import type { VcsMapOptions } from './vcsMap.js';
 import VcsMap from './vcsMap.js';
@@ -45,6 +45,10 @@ export type BaseCesiumMapOptions = VcsMapOptions & {
    * If true, ancestors will be preloaded
    */
   preloadAncestors?: boolean;
+  /**
+   * Number of globe tiles kept in the cache, including the terrain and its imagery. Defaults to 200.
+   */
+  tileCacheSize?: number;
 };
 
 /**
@@ -163,6 +167,7 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
     return {
       ...VcsMap.getDefaultOptions(),
       preloadAncestors: false,
+      tileCacheSize: 200,
     };
   }
 
@@ -180,6 +185,8 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
 
   private _preloadAncestors = false;
 
+  private _tileCacheSize: number;
+
   screenSpaceEventHandler: ScreenSpaceEventHandler | null = null;
 
   defaultTerrainProvider: TerrainProvider | null = null;
@@ -194,6 +201,10 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
       options.preloadAncestors,
       defaultOptions.preloadAncestors,
     );
+    this._tileCacheSize = parseInteger(
+      options.tileCacheSize,
+      defaultOptions.tileCacheSize,
+    );
   }
 
   get preloadAncestors(): boolean {
@@ -204,6 +215,22 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
     this._preloadAncestors = value;
     if (this._cesiumWidget) {
       this._cesiumWidget.scene.globe.preloadAncestors = value;
+    }
+  }
+
+  /**
+   * Number of globe tiles kept in the cache, including the terrain and its imagery.
+   */
+  get tileCacheSize(): number {
+    return this._tileCacheSize;
+  }
+
+  set tileCacheSize(size: number) {
+    if (Number.isInteger(size) && size >= 0 && this._tileCacheSize !== size) {
+      this._tileCacheSize = size;
+      if (this._cesiumWidget) {
+        this._cesiumWidget.scene.globe.tileCacheSize = size;
+      }
     }
   }
 
@@ -233,6 +260,7 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
     );
 
     this._cesiumWidget.scene.globe.preloadAncestors = this.preloadAncestors;
+    this._cesiumWidget.scene.globe.tileCacheSize = this._tileCacheSize;
     this._cesiumWidget.scene.frameState.creditDisplay.update = (): void => {};
     this._cesiumWidget.scene.frameState.creditDisplay.beginFrame =
       (): void => {};
@@ -709,6 +737,9 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
     const config: BaseCesiumMapOptions = super.toJSON(defaultOptions);
     if (this.preloadAncestors !== defaultOptions.preloadAncestors) {
       config.preloadAncestors = this.preloadAncestors;
+    }
+    if (this._tileCacheSize !== defaultOptions.tileCacheSize) {
+      config.tileCacheSize = this._tileCacheSize;
     }
     return config;
   }

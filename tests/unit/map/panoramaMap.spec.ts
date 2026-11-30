@@ -3,7 +3,13 @@ import { Feature } from 'ol';
 import { intersects } from 'ol/extent.js';
 import Point from 'ol/geom/Point.js';
 import sinon from 'sinon';
-import { Color, type Cesium3DTileset } from '@vcmap-cesium/engine';
+import {
+  Cartographic,
+  Color,
+  Ellipsoid,
+  Rectangle,
+  type Cesium3DTileset,
+} from '@vcmap-cesium/engine';
 import {
   getPanoramaImage,
   getPanoramaMap,
@@ -562,6 +568,95 @@ describe('PanoramaMap', () => {
     });
   });
 
+  describe('limiting the terrain to the current image', () => {
+    let map: PanoramaMap;
+    let image: PanoramaImage;
+    let destroyImage: () => void;
+
+    /**
+     * a cartographic north of the current image
+     */
+    function northOfImage(meters: number): Cartographic {
+      const cartographic = Cartographic.fromCartesian(image.position);
+      cartographic.latitude += meters / Ellipsoid.WGS84.maximumRadius;
+      return cartographic;
+    }
+
+    function getLimit(): Rectangle {
+      return map.getCesiumWidget().scene.globe.cartographicLimitRectangle;
+    }
+
+    before(async () => {
+      map = getPanoramaMap();
+      ({ panoramaImage: image, destroy: destroyImage } =
+        await getPanoramaImage());
+    });
+
+    afterEach(() => {
+      map.setCurrentImage(undefined);
+      map.terrainRadius = PanoramaMap.getDefaultOptions().terrainRadius!;
+    });
+
+    after(() => {
+      map.destroy();
+      destroyImage();
+    });
+
+    it('should not limit the terrain without an image', () => {
+      expect(Rectangle.equals(getLimit(), Rectangle.MAX_VALUE)).to.be.true;
+    });
+
+    it('should limit the terrain to the terrain radius around the image', () => {
+      map.setCurrentImage(image);
+      expect(Rectangle.contains(getLimit(), northOfImage(150))).to.be.true;
+      expect(Rectangle.contains(getLimit(), northOfImage(300))).to.be.false;
+    });
+
+    it('should no longer limit the terrain, once the image is cleared', () => {
+      map.setCurrentImage(image);
+      map.setCurrentImage(undefined);
+      expect(Rectangle.equals(getLimit(), Rectangle.MAX_VALUE)).to.be.true;
+    });
+
+    it('should update the limit, when changing the terrain radius', () => {
+      map.setCurrentImage(image);
+      map.terrainRadius = 100;
+      expect(Rectangle.contains(getLimit(), northOfImage(80))).to.be.true;
+      expect(Rectangle.contains(getLimit(), northOfImage(150))).to.be.false;
+    });
+
+    it('should not limit the terrain, if the terrain radius is -1', () => {
+      map.setCurrentImage(image);
+      map.terrainRadius = -1;
+      expect(Rectangle.equals(getLimit(), Rectangle.MAX_VALUE)).to.be.true;
+    });
+
+    it('should limit the terrain again, when setting a terrain radius after -1', () => {
+      map.terrainRadius = -1;
+      map.setCurrentImage(image);
+      map.terrainRadius = 50;
+      expect(Rectangle.contains(getLimit(), northOfImage(40))).to.be.true;
+      expect(Rectangle.contains(getLimit(), northOfImage(80))).to.be.false;
+    });
+
+    it('should ignore a terrain radius that is not finite', () => {
+      map.terrainRadius = NaN;
+      expect(map.terrainRadius).to.equal(200);
+    });
+
+    it('should update the globe, when changing the terrain tile cache size', () => {
+      map.tileCacheSize = 200;
+      expect(map.getCesiumWidget().scene.globe.tileCacheSize).to.equal(200);
+      map.tileCacheSize = 500;
+    });
+
+    it('should ignore a terrain tile cache size that is not a positive integer', () => {
+      map.tileCacheSize = -1;
+      map.tileCacheSize = 1.5;
+      expect(map.tileCacheSize).to.equal(500);
+    });
+  });
+
   describe('serialization', () => {
     describe('of a default object', () => {
       let map: PanoramaMap;
@@ -588,6 +683,8 @@ describe('PanoramaMap', () => {
         inputConfig = {
           cursorColor: '#ff0000',
           overlayNaNColor: '#00ff00',
+          terrainRadius: 100,
+          tileCacheSize: 200,
         };
         map = new PanoramaMap(inputConfig);
         outputConfig = map.toJSON();
@@ -595,6 +692,26 @@ describe('PanoramaMap', () => {
 
       after(() => {
         map.destroy();
+      });
+
+      it('should configure terrainRadius', () => {
+        expect(outputConfig).to.have.property(
+          'terrainRadius',
+          inputConfig.terrainRadius,
+        );
+      });
+
+      it('should configure tileCacheSize', () => {
+        expect(outputConfig).to.have.property(
+          'tileCacheSize',
+          inputConfig.tileCacheSize,
+        );
+      });
+
+      it('should configure a terrainRadius of -1', () => {
+        const unlimitedMap = new PanoramaMap({ terrainRadius: -1 });
+        expect(unlimitedMap.toJSON()).to.have.property('terrainRadius', -1);
+        unlimitedMap.destroy();
       });
 
       it('should configure cursorColor', () => {
