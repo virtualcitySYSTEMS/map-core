@@ -36,7 +36,9 @@ class WmsOpenlayersImpl extends RasterLayerOpenlayersImpl {
   getOLLayer(): Tile<TileWMS> | ImageLayer<ImageWMS> {
     if (this.singleImage2d) {
       return new ImageLayer({
-        extent: this.extent.getCoordinatesInProjection(mercatorProjection),
+        extent: this.extent?.isValid()
+          ? this.extent.getCoordinatesInProjection(mercatorProjection)
+          : mercatorProjection.proj.getExtent(),
         visible: false,
         source: getImageWMSSource({
           url: this.url as string,

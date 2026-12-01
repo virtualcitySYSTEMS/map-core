@@ -67,11 +67,10 @@ export function getWMSSource(options: WMSSourceOptions): TileWMS {
     resolutions,
     tileSize: options.tileSize,
     minZoom: options.minLevel,
+    extent: options.extent?.isValid()
+      ? options.extent.getCoordinatesInProjection(projection)
+      : projectionExtent,
   };
-  if (options.extent && options.extent.isValid()) {
-    tilingOptions.extent =
-      options.extent.getCoordinatesInProjection(projection);
-  }
 
   const sourceOptions: TileWMSOptions = {
     url: options.url,

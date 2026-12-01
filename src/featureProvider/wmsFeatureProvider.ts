@@ -453,7 +453,7 @@ class WMSFeatureProvider extends AbstractFeatureProvider {
     ) {
       config.tileSize = this._wmsSourceOptions.tileSize.slice();
     }
-    if (this.extent) {
+    if (this.extent?.isValid()) {
       config.extent = this.extent.toJSON();
     }
     if (this.htmlPositionFeatureTitle) {

@@ -75,10 +75,11 @@ class WmtsOpenlayersImpl extends RasterLayerOpenlayersImpl {
         return size / 2 ** index;
       });
 
-    const extent = this.extent.getCoordinatesInProjection(projection);
     const tileGridOptions: WMTSTileGridOptions = {
       origin: getTopLeft(projectionExtent),
-      extent,
+      extent: this.extent?.isValid()
+        ? this.extent.getCoordinatesInProjection(projection)
+        : projectionExtent,
       resolutions,
       matrixIds: this.matrixIds,
       tileSize: this.tileSize,

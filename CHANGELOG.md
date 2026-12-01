@@ -4,6 +4,8 @@
 - Adds `PanoramaMap.hasDepthInformation` and the `depthInformationChanged` event, to tell whether depth is available for the current panorama image.
 - Fixes the panorama view being tilted for tilted panorama images. The camera now stays level and rotates around the local vertical.
 - The panorama camera now keeps its pitch when switching images, instead of taking the pitch of the new image.
+- Fixes `WMSLayer` and `WMTSLayer` when the layer has no valid extent, for example when no extent is configured and the default projection does not define one. `WMSLayer` with `singleImage2d` and `WMTSLayer` failed to activate, and tiled `WMSLayer`s requested tiles outside the world. The extent of the tiling scheme is now used instead.
+- Fixes `WMSLayer` and `WMSFeatureProvider` serializing an invalid extent as `[null, null, null, null]`.
 
 ### 6.3.13
 

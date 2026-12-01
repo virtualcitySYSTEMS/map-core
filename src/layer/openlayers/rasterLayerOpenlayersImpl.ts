@@ -25,7 +25,7 @@ class RasterLayerOpenlayersImpl
 
   tilingSchema: TilingScheme;
 
-  extent: Extent;
+  extent: Extent | undefined;
 
   opacity: number;
 
@@ -36,7 +36,7 @@ class RasterLayerOpenlayersImpl
     this.minRenderingLevel = options.minRenderingLevel;
     this.maxRenderingLevel = options.maxRenderingLevel;
     this.tilingSchema = options.tilingSchema;
-    this.extent = options.extent as Extent;
+    this.extent = options.extent;
     this.opacity = options.opacity;
   }
 

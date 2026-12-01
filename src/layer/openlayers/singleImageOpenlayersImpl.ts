@@ -33,7 +33,8 @@ class SingleImageOpenlayersImpl extends RasterLayerOpenlayersImpl {
       attributions: this.credit,
       url: this.url as string,
       projection: 'EPSG:4326',
-      imageExtent: this.extent.getCoordinatesInProjection(wgs84Projection),
+      // SingleImageLayer always provides a valid extent
+      imageExtent: this.extent!.getCoordinatesInProjection(wgs84Projection),
     };
     if (TrustedServers.contains(options.url)) {
       options.crossOrigin = 'use-credentials';
