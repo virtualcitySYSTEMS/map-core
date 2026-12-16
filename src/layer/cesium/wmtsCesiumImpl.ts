@@ -56,7 +56,6 @@ class WmtsCesiumImpl extends RasterLayerCesiumImpl {
         ? currentUrl.replace('{Layer}', this.layer)
         : currentUrl;
 
-    const extent = this.extent!.getCoordinatesInProjection(wgs84Projection);
     const options: WebMapTileServiceImageryProvider.ConstructorOptions = {
       url: getResourceOrUrl(url, this.headers),
       layer: this.layer,
@@ -64,15 +63,19 @@ class WmtsCesiumImpl extends RasterLayerCesiumImpl {
       format: this.format,
       tileMatrixSetID: this.tileMatrixSetID,
       maximumLevel: this.maxLevel,
-      rectangle: Rectangle.fromDegrees(
+      tileWidth: this.tileSize[0],
+      tileHeight: this.tileSize[1],
+    };
+
+    if (this.extent?.isValid()) {
+      const extent = this.extent.getCoordinatesInProjection(wgs84Projection);
+      options.rectangle = Rectangle.fromDegrees(
         extent[0],
         extent[1],
         extent[2],
         extent[3],
-      ),
-      tileWidth: this.tileSize[0],
-      tileHeight: this.tileSize[1],
-    };
+      );
+    }
 
     options.tilingScheme = getTilingScheme({
       tilingSchema: this.tilingSchema,

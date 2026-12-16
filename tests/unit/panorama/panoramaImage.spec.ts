@@ -5,14 +5,40 @@ import {
   Math as CesiumMath,
   Matrix4,
 } from '@vcmap-cesium/engine';
-import type { GeoTIFF } from 'geotiff';
-import { fromFile } from 'geotiff';
+import type { DecoderWorker, GeoTIFF } from 'geotiff';
+import { fromFile, GeoTIFFImage, Pool } from 'geotiff';
+import sinon from 'sinon';
 import type { PanoramaImage } from '../../../src/panorama/panoramaImage.js';
-import { createPanoramaImage } from '../../../src/panorama/panoramaImage.js';
-import { getPanoramaImage } from '../helpers/panoramaHelpers.js';
+import {
+  createPanoramaImage,
+  usesPointCloudDepth,
+} from '../../../src/panorama/panoramaImage.js';
+import { createTileCoordinate } from '../../../src/panorama/panoramaTileCoordinate.js';
+import {
+  getPanoramaImage,
+  TestingDecoder,
+} from '../helpers/panoramaHelpers.js';
 import { imageSphericalToCartesian } from '../../../src/panorama/sphericalCoordinates.js';
 
 describe('PanoramaImage', () => {
+  describe('depth source', () => {
+    function usesPointCloudDepthForVersion(version: string): boolean {
+      return usesPointCloudDepth({ version } as unknown as PanoramaImage);
+    }
+
+    it('should use the depth image for version 1 images', () => {
+      expect(usesPointCloudDepthForVersion('1.0')).to.be.false;
+      expect(usesPointCloudDepthForVersion('1')).to.be.false;
+      expect(usesPointCloudDepthForVersion('1.1')).to.be.false;
+    });
+
+    it('should use point cloud depth from version 2 on', () => {
+      expect(usesPointCloudDepthForVersion('2.0')).to.be.true;
+      expect(usesPointCloudDepthForVersion('2.1')).to.be.true;
+      expect(usesPointCloudDepthForVersion('3.0')).to.be.true;
+    });
+  });
+
   describe('metadata handling', () => {
     let image: GeoTIFF | undefined;
     let panoramaImage: PanoramaImage | undefined;
@@ -47,6 +73,7 @@ describe('PanoramaImage', () => {
       );
       expect(panoramaImage.hasDepth).to.be.false;
       expect(panoramaImage.hasIntensity).to.be.false;
+      expect(panoramaImage.version).to.equal('1.0');
     });
 
     it('should handle malformed position', async () => {
@@ -78,6 +105,82 @@ describe('PanoramaImage', () => {
       expect(panoramaImage.hasIntensity).to.be.true;
       expect(panoramaImage.minLevel).to.equal(0);
       expect(panoramaImage.maxLevel).to.equal(0);
+    });
+  });
+
+  describe('flipping', () => {
+    let image: GeoTIFF;
+    let panoramaImage: PanoramaImage | undefined;
+    let bindParameters: sinon.SinonStub;
+    let getTileOrStrip: sinon.SinonSpy;
+
+    /**
+     * Loads tile 0/0 of level 1, which has two columns.
+     */
+    async function loadTile(flip?: string): Promise<void> {
+      if (flip) {
+        const original = Reflect.get(
+          GeoTIFFImage.prototype,
+          'getGDALMetadata',
+        ) as () => Promise<Record<string, string>>;
+        sinon
+          .stub(GeoTIFFImage.prototype, 'getGDALMetadata')
+          .callsFake(async function getGDALMetadata(this: GeoTIFFImage) {
+            return { ...(await original.call(this)), PANORAMA_FLIP: flip };
+          });
+      }
+      const pool = new Pool(0);
+      bindParameters = sinon
+        .stub(pool, 'bindParameters')
+        .returns(new TestingDecoder() as unknown as DecoderWorker);
+      panoramaImage = await createPanoramaImage(image, { poolOrDecoder: pool });
+
+      const { tileProvider } = panoramaImage;
+      const loaded = new Promise<void>((resolve, reject) => {
+        tileProvider.tileError.addEventListener(({ error }) => {
+          reject(error);
+        });
+        tileProvider.loadingStateChanged.addEventListener((loading) => {
+          if (!loading) {
+            resolve();
+          }
+        });
+      });
+      tileProvider.createVisibleTiles([createTileCoordinate(0, 0, 1)]);
+      await loaded;
+    }
+
+    beforeEach(async () => {
+      image = await fromFile('tests/data/panorama/testRgbGeotiff.tif');
+      getTileOrStrip = sinon.spy(GeoTIFFImage.prototype, 'getTileOrStrip');
+    });
+
+    afterEach(async () => {
+      sinon.restore();
+      panoramaImage?.destroy();
+      panoramaImage = undefined;
+      await image.close();
+    });
+
+    it('should not flip, if the PANORAMA_FLIP metadata is missing', async () => {
+      await loadTile();
+      expect(bindParameters.firstCall.args[1]).to.eql({
+        vcsPanoramaType: 'rgb',
+        flip: false,
+      });
+      expect(getTileOrStrip.firstCall.args[0]).to.equal(0);
+    });
+
+    it('should pass flip to the decoder and load the mirrored column, if PANORAMA_FLIP is 1', async () => {
+      await loadTile('1');
+      expect(bindParameters.firstCall.args[1]).to.eql({
+        vcsPanoramaType: 'rgb',
+        flip: true,
+      });
+      const tileImage = getTileOrStrip.firstCall.thisValue as GeoTIFFImage;
+      const columns = tileImage.getWidth() / tileImage.getTileWidth();
+      expect(columns).to.be.greaterThan(1);
+      expect(getTileOrStrip.firstCall.args[0]).to.equal(columns - 1);
     });
   });
 

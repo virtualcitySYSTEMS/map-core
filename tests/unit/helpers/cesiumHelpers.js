@@ -17,6 +17,7 @@ import {
   TweenCollection,
   ContextLimits,
   Fog,
+  PostProcessStageCollection,
 } from '@vcmap-cesium/engine';
 import nock from 'nock';
 import CesiumTilesetLayer from '../../../src/layer/cesiumTilesetLayer.js';
@@ -125,6 +126,8 @@ export function getMockScene() {
     screenSpaceCameraController: {
       enableInputs: true,
     },
+    postProcessStages: new PostProcessStageCollection(),
+    pickTranslucentDepth: false,
     pickPositionSupported: true,
     globe: new Globe(),
     mode: SceneMode.SCENE3D,
@@ -135,6 +138,7 @@ export function getMockScene() {
     drawingBufferHeight: 100,
     drawingBufferWidth: 100,
     postRender: new CesiumEvent(),
+    preRender: new CesiumEvent(),
     preUpdate: new CesiumEvent(),
     mapProjection: new WebMercatorProjection(),
     shadowMap: { enabled: false },
@@ -148,6 +152,7 @@ export function getMockScene() {
       context: {
         depthTexture: true,
         stencilBuffer: true,
+        defaultTexture: {},
       },
       lineWidth: 1,
     },

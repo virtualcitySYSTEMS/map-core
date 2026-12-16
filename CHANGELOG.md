@@ -45,6 +45,31 @@
 - Fixed `Feature.clone()` of highlighted or hidden features, which set the highlight style or an empty style on the clone, instead of the features own style.
 - Fixed `VectorLayer.setStyle` and `FeatureStoreLayer.setStyle` resetting the style of highlighted or hidden features, which already have their dedicated style.
 
+### 6.4.0
+
+- Adds a depth cursor and depth picking for panorama images with `PANORAMA_VERSION` 2 or higher, based on `PointCloudLayer`s with the new `renderDepthPass` option. Version 1 images keep using their depth images.
+- Adds `PanoramaMap.hasDepthInformation` and the `depthInformationChanged` event, to tell whether depth is available for the current panorama image.
+- Fixes the panorama view being tilted for tilted panorama images. The camera now stays level and rotates around the local vertical.
+- The panorama camera now keeps its pitch when switching images, instead of taking the pitch of the new image.
+- Fixes `WMSLayer` and `WMTSLayer` when the layer has no valid extent, for example when no extent is configured and the default projection does not define one. `WMSLayer` with `singleImage2d` and `WMTSLayer` failed to activate, and tiled `WMSLayer`s requested tiles outside the world. The extent of the tiling scheme is now used instead.
+- Fixes `WMSLayer` and `WMSFeatureProvider` serializing an invalid extent as `[null, null, null, null]`.
+
+### 6.3.13
+
+- Change `CsvAttributeProvider` to set empty CSV values to `null` instead of an empty string
+
+### 6.3.12
+
+- Allows overwriting the content-type for WFS Requests. Also changed the default content-type to text/xml
+- Added horizontal panorama image flipping based on PANORAMA_FLIP meta tag.
+- Fixes an issue, where the panorama highlighting would not work for images without
+  depth.
+- Correctly places persistent interactions _after_ the feature provider interaction, even if an interaction has been inserted _before_.
+
+### 6.3.11
+
+- Fixes a bug where ClippingObject could add an undefined target for unsupported layer visualizations
+
 ### 6.3.10
 
 - Fixes `CsvAttributeProvider` serializing headers extracted from CSV data.

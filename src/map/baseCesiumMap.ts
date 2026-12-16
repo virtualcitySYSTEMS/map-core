@@ -22,7 +22,7 @@ import {
   type TerrainProvider,
   VoxelPrimitive,
 } from '@vcmap-cesium/engine';
-import { parseBoolean } from '@vcsuite/parsers';
+import { parseBoolean, parseInteger } from '@vcsuite/parsers';
 import type { Coordinate } from 'ol/coordinate.js';
 import type { VcsMapOptions } from './vcsMap.js';
 import VcsMap from './vcsMap.js';
@@ -36,6 +36,8 @@ import {
   PointerKeyType,
 } from '../interaction/interactionType.js';
 import Projection from '../util/projection.js';
+import CesiumSceneCursor from '../cursor/cesiumSceneCursor.js';
+import TilesetDepthPass from '../cursor/TilesetDepthPass.js';
 
 RequestScheduler.maximumRequestsPerServer = 12;
 
@@ -44,6 +46,10 @@ export type BaseCesiumMapOptions = VcsMapOptions & {
    * If true, ancestors will be preloaded
    */
   preloadAncestors?: boolean;
+  /**
+   * Number of globe tiles kept in the cache, including the terrain and its imagery. Defaults to 200.
+   */
+  tileCacheSize?: number;
 };
 
 /**
@@ -166,6 +172,7 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
     return {
       ...VcsMap.getDefaultOptions(),
       preloadAncestors: false,
+      tileCacheSize: 200,
     };
   }
 
@@ -175,7 +182,15 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
 
   private _screenSpaceListener: (() => void) | undefined;
 
+  private _cursor: CesiumSceneCursor | undefined;
+
+  private _depthPass: TilesetDepthPass | undefined;
+
+  private _removeDepthPassSetup: (() => void) | undefined;
+
   private _preloadAncestors = false;
+
+  private _tileCacheSize: number;
 
   screenSpaceEventHandler: ScreenSpaceEventHandler | null = null;
 
@@ -191,6 +206,10 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
       options.preloadAncestors,
       defaultOptions.preloadAncestors,
     );
+    this._tileCacheSize = parseInteger(
+      options.tileCacheSize,
+      defaultOptions.tileCacheSize,
+    );
   }
 
   get preloadAncestors(): boolean {
@@ -201,6 +220,22 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
     this._preloadAncestors = value;
     if (this._cesiumWidget) {
       this._cesiumWidget.scene.globe.preloadAncestors = value;
+    }
+  }
+
+  /**
+   * Number of globe tiles kept in the cache, including the terrain and its imagery.
+   */
+  get tileCacheSize(): number {
+    return this._tileCacheSize;
+  }
+
+  set tileCacheSize(size: number) {
+    if (Number.isInteger(size) && size >= 0 && this._tileCacheSize !== size) {
+      this._tileCacheSize = size;
+      if (this._cesiumWidget) {
+        this._cesiumWidget.scene.globe.tileCacheSize = size;
+      }
     }
   }
 
@@ -230,6 +265,7 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
     );
 
     this._cesiumWidget.scene.globe.preloadAncestors = this.preloadAncestors;
+    this._cesiumWidget.scene.globe.tileCacheSize = this._tileCacheSize;
     this._cesiumWidget.scene.frameState.creditDisplay.update = (): void => {};
     this._cesiumWidget.scene.frameState.creditDisplay.beginFrame =
       (): void => {};
@@ -446,6 +482,7 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
             | ScreenSpaceEventHandler.MotionEventCallback =
             type === ScreenSpaceEventType.MOUSE_MOVE
               ? (csEvent: ScreenSpaceEventHandler.MotionEvent): void => {
+                  this._cursor?.setWindowPosition(csEvent.endPosition);
                   if (scene.frameState.frameNumber !== lastEventFrameNumber) {
                     lastEventFrameNumber = scene.frameState.frameNumber;
                     raisePointerInteraction(
@@ -482,6 +519,74 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
         removeListener();
       });
     };
+  }
+
+  /**
+   * The depth cursor of this map. Only available, if the map enabled it.
+   */
+  get cursor(): CesiumSceneCursor | undefined {
+    return this._cursor;
+  }
+
+  /**
+   * The shared depth pass of all tilesets added with addToDepthPass. Undefined, if there are none.
+   */
+  get depthPass(): TilesetDepthPass | undefined {
+    return this._depthPass;
+  }
+
+  /**
+   * Adds a (hidden) tileset to this maps shared depth pass, creating it if necessary. The depth pass is destroyed, once its last tileset is removed.
+   * @returns a function to remove the tileset again
+   */
+  addToDepthPass(tileset: Cesium3DTileset): () => void {
+    const scene = this.getScene();
+    if (!scene) {
+      throw new Error('CesiumWidget not initialized');
+    }
+    if (!this._depthPass) {
+      this._depthPass = new TilesetDepthPass(scene);
+      this._removeDepthPassSetup = this._setupDepthPass(this._depthPass);
+    }
+    const depthPass = this._depthPass;
+    const removeTileset = depthPass.addTileset(tileset);
+    return (): void => {
+      removeTileset();
+      if (depthPass.size === 0 && this._depthPass === depthPass) {
+        this._destroyDepthPass();
+      }
+    };
+  }
+
+  /**
+   * Called once the shared depth pass has been created, to couple it to the map, e.g. its loading.
+   * @returns a function to undo the setup, called before the depth pass is destroyed
+   */
+  // eslint-disable-next-line class-methods-use-this
+  protected _setupDepthPass(
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    _depthPass: TilesetDepthPass,
+  ): (() => void) | undefined {
+    return undefined;
+  }
+
+  private _destroyDepthPass(): void {
+    this._removeDepthPassSetup?.();
+    this._removeDepthPassSetup = undefined;
+    this._depthPass?.destroy();
+    this._depthPass = undefined;
+  }
+
+  /**
+   * Creates the depth cursor post processing stage on the scene. The cursor follows the pointer using the maps ScreenSpaceEventHandler.
+   * Must be called after the cesium widget has been initialized. Is destroyed with the map.
+   */
+  protected _initializeCursor(): CesiumSceneCursor {
+    if (!this._cesiumWidget) {
+      throw new Error('CesiumWidget not initialized');
+    }
+    this._cursor ??= new CesiumSceneCursor(this._cesiumWidget.scene, this);
+    return this._cursor;
   }
 
   /**
@@ -634,6 +739,9 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
     if (this.preloadAncestors !== defaultOptions.preloadAncestors) {
       config.preloadAncestors = this.preloadAncestors;
     }
+    if (this._tileCacheSize !== defaultOptions.tileCacheSize) {
+      config.tileCacheSize = this._tileCacheSize;
+    }
     return config;
   }
 
@@ -643,6 +751,9 @@ export default class BaseCesiumMap extends VcsMap<CesiumVisualisationType> {
     });
     this._listeners = [];
     this._screenSpaceListener?.();
+    this._cursor?.destroy();
+    this._cursor = undefined;
+    this._destroyDepthPass();
 
     this.screenSpaceEventHandler?.destroy();
     this.screenSpaceEventHandler = null;

@@ -4,7 +4,7 @@ declare module 'geotiff' {
   interface Pool {
     bindParameters(
       decoderId: number,
-      parameters: { vcsPanoramaType: PanoramaResourceType },
+      parameters: { vcsPanoramaType: PanoramaResourceType; flip?: boolean },
     ): DecoderWorker;
   }
 }

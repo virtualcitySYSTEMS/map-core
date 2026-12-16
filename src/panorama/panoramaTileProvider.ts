@@ -15,6 +15,8 @@ import {
 import type { DepthGDALMetadata } from './panoramaImage.js';
 import { getCaughtError } from '../util/error.js';
 
+export const DEFAULT_MAX_DEPTH = 50;
+
 export type PanoramaResourceType = 'rgb' | 'intensity' | 'depth';
 export type PanoramaResourceData<T extends PanoramaResourceType> =
   T extends 'rgb'
@@ -167,6 +169,7 @@ function createPanoramaResourceProvider(
   minLevel: number,
   poolOrDecoder: Pool | BaseDecoder,
   concurrency = 6,
+  flip = false,
 ): PanoramaResourceProvider {
   let currentlyVisibleTiles: PanoramaTile[] = [];
   let loading = false;
@@ -186,16 +189,25 @@ function createPanoramaResourceProvider(
       const levelImage = levelImages[tileCoordinate.level - minLevel];
       if (levelImage) {
         try {
+          let tileX = tileCoordinate.x;
+          if (flip) {
+            const numTilesX = Math.ceil(
+              levelImage.getWidth() / levelImage.getTileWidth(),
+            );
+            tileX = numTilesX - 1 - tileCoordinate.x;
+          }
+
           let decoder: BaseDecoder | DecoderWorker;
           if (poolOrDecoder instanceof Pool) {
             decoder = poolOrDecoder.bindParameters(PANORAMA_DECODER_ID, {
               vcsPanoramaType: type,
+              flip,
             });
           } else {
             decoder = poolOrDecoder;
           }
           const { data } = await levelImage.getTileOrStrip(
-            tileCoordinate.x,
+            tileX,
             tileCoordinate.y,
             levelImage.getSamplesPerPixel(),
             decoder,
@@ -399,6 +411,7 @@ export function createPanoramaTileProvider(
   maxCacheSize?: number,
   concurrency = 6,
   poolOrDecoder: Pool | BaseDecoder = getDefaultImagePool(),
+  flip = false,
 ): PanoramaTileProvider {
   const cache = new PanoramaTileCache(maxCacheSize);
   const resources: ResourceOptions = {
@@ -420,6 +433,7 @@ export function createPanoramaTileProvider(
     minLevel,
     poolOrDecoder,
     concurrency,
+    flip,
   );
   let showIntensity = false;
 
@@ -433,7 +447,12 @@ export function createPanoramaTileProvider(
     if (cache.containsKey(tileCoordinate.key)) {
       return cache.get(tileCoordinate.key);
     }
-    const newTile = createPanoramaTile(tileCoordinate, modelMatrix, tileSize);
+    const newTile = createPanoramaTile(
+      tileCoordinate,
+      modelMatrix,
+      tileSize,
+      flip,
+    );
     addTileToCache(newTile, cache, currentlyVisibleTileCoordinates);
     return newTile;
   };
@@ -461,7 +480,8 @@ export function createPanoramaTileProvider(
     const width = maxPhi - minPhi;
     const height = maxTheta - minTheta;
 
-    const x = tileSize[0] - Math.floor((offsetX / width) * tileSize[0]);
+    const scaledX = Math.floor((offsetX / width) * tileSize[0]);
+    const x = flip ? scaledX : tileSize[0] - scaledX;
     const y = Math.floor((offsetY / height) * tileSize[1]);
 
     const depthValue = tile.getDepthAtPixel(x, y);
@@ -469,7 +489,7 @@ export function createPanoramaTileProvider(
       return interpolateDepth(
         depthValue,
         depth?.metadata?.min ?? 0,
-        depth?.metadata?.max ?? 50,
+        depth?.metadata?.max ?? DEFAULT_MAX_DEPTH,
       );
     }
     return depthValue;

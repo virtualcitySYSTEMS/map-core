@@ -4,6 +4,7 @@ declare let self: Worker;
 
 type PanoramaDecoderParameters = {
   vcsPanoramaType?: PanoramaResourceType;
+  flip?: boolean;
 };
 type PanoramaMessageEvent = MessageEvent<{
   jobId: number;
@@ -35,7 +36,21 @@ self.addEventListener('message', (e: PanoramaMessageEvent) => {
   let dataPromise: Promise<ImageBitmap | Float32Array>;
 
   if (vcsPanoramaType === 'rgb' || vcsPanoramaType === 'intensity') {
-    dataPromise = createImageBitmap(blob, { imageOrientation: 'flipY' });
+    const { flip } = decoderParameters;
+    dataPromise = createImageBitmap(blob, { imageOrientation: 'flipY' }).then(
+      (bitmap) => {
+        if (!flip) {
+          return bitmap;
+        }
+        const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+        const ctx = canvas.getContext('2d')!;
+        ctx.translate(bitmap.width, 0);
+        ctx.scale(-1, 1);
+        ctx.drawImage(bitmap, 0, 0);
+        bitmap.close();
+        return canvas.transferToImageBitmap();
+      },
+    );
   } else if (vcsPanoramaType === 'depth') {
     dataPromise = createDepthArray(blob);
   } else {

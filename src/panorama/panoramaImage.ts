@@ -11,7 +11,10 @@ import { fromUrl } from 'geotiff';
 import { getLogger } from '@vcsuite/logger';
 import type { Size } from 'ol/size.js';
 import type { PanoramaTileProvider } from './panoramaTileProvider.js';
-import { createPanoramaTileProvider } from './panoramaTileProvider.js';
+import {
+  createPanoramaTileProvider,
+  DEFAULT_MAX_DEPTH,
+} from './panoramaTileProvider.js';
 import { imageSphericalToCartesian } from './sphericalCoordinates.js';
 import type PanoramaDatasetLayer from '../layer/panoramaDatasetLayer.js';
 
@@ -36,6 +39,11 @@ type PanoramaGDALMetadata = {
    * This image has intensity information available
    */
   hasIntensity: boolean;
+  /**
+   * Whether source images need a horizontal flip to match the panorama renderer's coordinates.
+   * `true` means they are not already mirrored; `false` or missing metadata means they are.
+   */
+  flip: boolean;
 };
 
 type PanoramaImageMetadata = {
@@ -50,7 +58,10 @@ export type DepthGDALMetadata = {
   max: number;
 };
 
-export type PanoramaFileDirectoryMetadata = { type: 'image' | 'depth' };
+export type PanoramaFileDirectoryMetadata = {
+  type: 'image' | 'depth';
+  flip: boolean;
+};
 
 /**
  * The panorama image represents all resources associated with a panorama image.
@@ -59,7 +70,7 @@ export type PanoramaFileDirectoryMetadata = { type: 'image' | 'depth' };
  * and the panorama depth of the image (if available).
  */
 export type PanoramaImage = Readonly<
-  PanoramaImageMetadata & Omit<PanoramaGDALMetadata, 'version'>
+  PanoramaImageMetadata & Omit<PanoramaGDALMetadata, 'flip'>
 > & {
   /**
    * The image name
@@ -164,14 +175,19 @@ function createDefaultMetadata(): PanoramaGDALMetadata {
     orientation: HeadingPitchRoll.fromDegrees(0, 0, 0),
     hasDepth: false,
     hasIntensity: false,
+    flip: false,
   };
+}
+
+function getMajorVersion(version: string): number {
+  return Number.parseInt(version.split('.')[0], 10);
 }
 
 function parsePanoramaGDALMetadata(
   gdalMetadata?: Record<string, string>,
 ): PanoramaGDALMetadata {
   const version = gdalMetadata?.PANORAMA_VERSION ?? '';
-  if (version !== '1.0') {
+  if (!(getMajorVersion(version) >= 1)) {
     return createDefaultMetadata();
   }
 
@@ -200,6 +216,7 @@ function parsePanoramaGDALMetadata(
 
   const hasDepth = gdalMetadata?.PANORAMA_DEPTH === '1';
   const hasIntensity = gdalMetadata?.PANORAMA_INTENSITY === '1';
+  const flip = gdalMetadata?.PANORAMA_FLIP === '1';
 
   return {
     version,
@@ -207,14 +224,23 @@ function parsePanoramaGDALMetadata(
     orientation,
     hasDepth,
     hasIntensity,
+    flip,
   };
+}
+
+/**
+ * Version 1 images bring their own depth image. From version 2 on, the depth is taken from point clouds
+ * rendered into the depth pass of the panorama map.
+ */
+export function usesPointCloudDepth(image: PanoramaImage): boolean {
+  return getMajorVersion(image.version) >= 2;
 }
 
 function createDefaultDepthMetadata(): DepthGDALMetadata {
   return {
     version: '1.0',
     min: 0,
-    max: 50,
+    max: DEFAULT_MAX_DEPTH,
   };
 }
 
@@ -331,6 +357,8 @@ export async function createPanoramaImage(
     orientation,
     hasIntensity,
     hasDepth,
+    flip,
+    version,
   } = await loadRGBImages(rgbImage);
   const { name, absoluteRootUrl, intensityImage, depthImage, dataset, time } =
     options;
@@ -425,6 +453,7 @@ export async function createPanoramaImage(
     options.tileCacheSize,
     options.providerConcurrency,
     options.poolOrDecoder,
+    flip,
   );
 
   const positionAtDepth = async (
@@ -432,12 +461,16 @@ export async function createPanoramaImage(
     mostDetailed: boolean,
     result?: Cartesian3,
   ): Promise<Cartesian3 | undefined> => {
+    if (!imageCoordinate.every(Number.isFinite)) {
+      return undefined;
+    }
     const depthValue = mostDetailed
       ? await tileProvider.getDepthAtImageCoordinateMostDetailed(
           imageCoordinate,
         )
       : await tileProvider.getDepthAtImageCoordinate(imageCoordinate);
-    if (depthValue === undefined || depthValue === 0) {
+    if (!depthValue) {
+      // also catches NaN from out of bounds depth reads
       return undefined;
     }
     const cartesian = imageSphericalToCartesian(imageCoordinate, result);
@@ -450,6 +483,9 @@ export async function createPanoramaImage(
   return {
     get name(): string {
       return nameOrId;
+    },
+    get version(): string {
+      return version;
     },
     get time(): Date | undefined {
       return imageTime;
@@ -491,7 +527,7 @@ export async function createPanoramaImage(
       return maxLevel;
     },
     get maxDepth(): number {
-      return depth?.metadata?.max ?? 50;
+      return depth?.metadata?.max ?? DEFAULT_MAX_DEPTH;
     },
     get dataset(): PanoramaDatasetLayer | undefined {
       return dataset;

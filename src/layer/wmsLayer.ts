@@ -171,7 +171,7 @@ class WMSLayer extends RasterLayer<WmsCesiumImpl | WmsOpenlayersImpl> {
         maxLevel: this.maxLevel,
         minLevel: this.minLevel,
         tileSize: this.tileSize,
-        extent: this.extent,
+        extent: this.extent?.isValid() ? this.extent : undefined,
         parameters: this.parameters,
         version: this.version,
         headers: this.headers,

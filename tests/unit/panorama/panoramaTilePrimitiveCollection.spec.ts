@@ -39,6 +39,7 @@ describe('PanoramaTilePrimitiveCollection', () => {
             createTileCoordinate(i, 0, 2),
             Matrix4.IDENTITY,
             [4, 4],
+            false,
           ),
         );
       }
@@ -74,6 +75,19 @@ describe('PanoramaTilePrimitiveCollection', () => {
       const spy = getVcsEventSpy(collection.overlayChanged, sinon);
       collection.overlay = PanoramaOverlayMode.Depth;
       collection.overlay = PanoramaOverlayMode.Depth;
+      expect(spy).to.have.been.calledOnce;
+    });
+
+    it('should raise cursorColorChanged event when the cursor color changes', () => {
+      const spy = getVcsEventSpy(collection.cursorColorChanged, sinon);
+      collection.cursorColor = Color.RED;
+      expect(spy).to.have.been.calledOnceWith(Color.RED);
+    });
+
+    it('should not raise cursorColorChanged event when the cursor color does not change', () => {
+      const spy = getVcsEventSpy(collection.cursorColorChanged, sinon);
+      collection.cursorColor = Color.RED;
+      collection.cursorColor = Color.RED.clone();
       expect(spy).to.have.been.calledOnce;
     });
 
@@ -169,6 +183,7 @@ describe('PanoramaTilePrimitiveCollection', () => {
         createTileCoordinate(1, 0, 2),
         Matrix4.IDENTITY,
         [4, 4],
+        false,
       );
       collection = new PanoramaTilePrimitiveCollection();
     });
@@ -232,6 +247,7 @@ describe('PanoramaTilePrimitiveCollection', () => {
         createTileCoordinate(2, 0, 2),
         Matrix4.IDENTITY,
         [4, 4],
+        false,
       );
       collection = new PanoramaTilePrimitiveCollection();
       collection.add(tile.getPrimitive(map));
