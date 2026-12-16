@@ -15,6 +15,9 @@ export default [
       'import/no-named-as-default-member': 'off',
       'n/no-unsupported-features/node-builtins': 'off',
       'no-console': 'error',
+      // added to strictTypeChecked in a typescript-eslint minor. both flag our deliberate downcasts & the cesium/ol typings
+      '@typescript-eslint/no-unsafe-class-instance-assignment': 'off',
+      '@typescript-eslint/no-unsafe-enum-assignment': 'off',
     },
   },
   {

@@ -1,4 +1,4 @@
-// eslint-disable-next-line max-classes-per-file
+/* eslint-disable max-classes-per-file */
 import OverrideClassRegistry from '../../src/overrideClassRegistry.js';
 import ClassRegistry from '../../src/classRegistry.js';
 

@@ -1,9 +1,9 @@
+/* eslint-disable max-classes-per-file */
 /* eslint-disable @typescript-eslint/no-namespace */
 /* eslint-disable @typescript-eslint/no-explicit-any,@typescript-eslint/consistent-type-imports,@typescript-eslint/naming-convention */
 /**
  * Type overrides for types extended by the @vcmap/core API
  */
-// eslint-disable-next-line max-classes-per-file
 import type VectorStyleItem from '../style/vectorStyleItem.js';
 import type { allowPicking, vcsLayerName } from '../layer/layerSymbols.js';
 import type {
