@@ -1,3 +1,5 @@
+import { getLogger } from '@vcsuite/logger';
+
 type Listener<T> = (event: T) => Promise<void> | void;
 
 class VcsEvent<T> {
@@ -43,10 +45,40 @@ class VcsEvent<T> {
    * @param event
    */
   raiseEvent(event: T): void {
+    this._forEachListener((cb) => {
+      // eslint-disable-next-line no-void
+      void cb(event);
+    });
+  }
+
+  /**
+   * Like raiseEvent, but an error thrown by a listener, or the rejection of an async listener, is logged and does not
+   * stop the other listeners. Use it to raise an event in the middle of an operation that must complete.
+   * @param event
+   */
+  raiseEventSafe(event: T): void {
+    const logError = (error: unknown): void => {
+      getLogger('VcsEvent').error('Error in event listener', error);
+    };
+    this._forEachListener((cb) => {
+      try {
+        const result = cb(event);
+        if (result instanceof Promise) {
+          result.catch(logError);
+        }
+      } catch (error) {
+        logError(error);
+      }
+    });
+  }
+
+  /**
+   * Calls fn for each listener, skipping listeners removed while iterating.
+   */
+  private _forEachListener(fn: (cb: Listener<T>) => void): void {
     [...this._listeners].forEach((cb) => {
       if (this._listeners.has(cb)) {
-        // eslint-disable-next-line no-void
-        void cb(event);
+        fn(cb);
       }
     });
   }

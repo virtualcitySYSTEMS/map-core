@@ -1,100 +1,64 @@
 # VcsModule
 
-A [module](../src/vcsModule.ts) is a serialized configuration of the [VcsApp](../src/vcsApp.ts).
-This means it can include [style](./style.md) or [layer](./layers.md) definitions, oblique collections, viewpoints, [maps](./maps.md), categories or plugins.
+A [module](../src/vcsModule.ts) groups configuration for a [VcsApp](./vcsApp.md). It can define maps, layers, styles, viewpoints and other content. A single app can combine several modules.
 
-The VcsApp can load one or multiple serialized modules at the same time.
-The modules are stored in an IndexedCollection, all deserialized objects are added to the [VcsApp](../src/vcsApp.ts).
+## Loading and saving
 
-> If an object has already existed on the VcsApp, it will be overwritten by the new definition defined by the newly added module.
+```ts
+import { VcsModule, moduleIdSymbol } from '@vcmap/core';
 
-You can add a module programmatically as follows:
-
-```js
-vcsApp.addModule(
-  new VcsModule({
-    _id: 'myModuleId',
-    layers: [
-      {
-        type: 'CesiumTilesetLayer',
-        name: 'buildings',
-        url: '',
-      },
-    ],
-    styles: [
-      {
-        type: 'DeclarativeStyleItem',
-        name: 'buildingsStyle',
-        declarativeStyle: {
-          show: true,
-          color: 'rgb(${CIR}[0], ${CIR}[1], ${CIR}[2])',
-        },
-      },
-    ],
-  }),
-);
-```
-
-A module can als be removed from the VcsApp, if it's not needed any more.
-All objects belonging to this module, will be destroyed and removed from the [VcsApp](../src/vcsApp.ts).
-
-> If an object has been overwritten by an added module, the original object will be restored once said module is removed.
-
-To remove a module from the VcsApp, call:
-
-```js
-vcsApp.removeModule('myModuleId');
-```
-
-You can listen to changes of modules using the below events:
-
-```js
-vcsApp.moduleAdded.addEventListener((module) => {
-  // do something on added
+const project = new VcsModule({
+  _id: 'project',
+  layers: [{ type: 'VectorLayer', name: 'roads' }],
 });
-vcsApp.moduleRemoved.addEventListener((module) => {
-  // do something on removed
-});
+await app.addModule(project);
+const config = app.serializeModule(project._id);
 ```
+
+The app queues module additions and removals. Wait for `addModule` before using `getModuleById` or selecting a module for editing.
+If you override `_parseModule`, load asynchronous resources first. Parse all collections without awaiting between them and propagate the promise from `super._parseModule` so Core can roll back a failed load.
+
+`moduleAdded` fires after startup and `moduleRemoved` after removal. Each event carries the module.
+
+A later module can override an earlier item with the same key in the same [collection](./collections.md).
+For example, if a project overrides the base map's roads layer, `app.layers.getByKey('roads')` returns the project's layer.
+Each module still saves its own definition. Shared keys follow the effective collection order.
+
+Use `app.serializeModule(id)` for the current state, including shadows, unresolved configs and duplicates.
+Core only loads and saves the content it knows. Other keys of a config, such as the `plugins` and `categories` of `@vcmap/ui`, are up to the app that handles them.
+Serialization can throw. Only persist a successful result. `module.config` returns a copy of the input configuration.
+Use `module.setConfigFromApp(app)` to update that snapshot explicitly.
 
 ## Dynamic module
 
-The VcsApp has a `dynamicModule`, which can be any module of the modules collection.
-All objects added to the VcsApp, which are not _[volatile](#volatile-objects)_ and are _without a module_, are automatically added to the current dynamic module.
+The dynamic module receives new items without an explicit owner. The default workspace loads first and has the lowest priority.
+Selecting a different editing target leaves existing items and priority unchanged.
 
-Per default the VcsApp sets an _empty_ `defaultDynamicModule` as `dynamicModule`.
-The dynamic module can be changed though by calling:
-
-```js
-const module = new VcsModule({
-  _id: 'myDynamicModule',
-  // ...
-});
-vcsApp.addModule(module);
-vcsApp.setDynamicModule(module);
+```ts
+app.setDynamicModule(project);
+const roads = app.layers.getByKey('roads');
+if (roads && roads[moduleIdSymbol] === app.dynamicModuleId) {
+  app.layers.renameItem(roads, 'streets');
+}
+const edited = app.serializeModule(project._id);
+app.resetDynamicModule();
+await app.removeModule(project._id);
 ```
 
-To unset the current dynamic module and set it back to the `defaultDynamicModule` call:
+Reset or switch the editing target before unloading it.
+Removing the dynamic module alone leaves new items assigned to the departed ID.
 
-```js
-vcsApp.resetDynamicModule();
-```
+Removal discards that module's contributions and destroys its live items. Core recreates the previous owner from its saved config.
+If restoration fails, Core keeps the config for repair and tries the next shadow. Look up the restored instance again by key.
 
-This can be helpful, if you want to edit a module by adding or removing objects to the VcsApp.
-To do so, set your module as dynamic module and make your changes by adding or removing objects from VcsApp collections.
-When the module is serialized, all changes will be applied.
+## Volatile objects
 
-## Volatile Objects
+Mark temporary items before adding them to keep them out of module saves. Choose a unique key.
 
-An object can be marked "volatile". This ensures, that an object added to the VcsApp
-will never be serialized into a module, regardless of the current dynamic module.
-Typical use case is a scratch layer, which represents temporary features.
-
-To mark an object as "volatile", import the helper function and call:
-
-```js
+```ts
 import { markVolatile, VectorLayer } from '@vcmap/core';
 
-const scratchLayer = new VectorLayer({ name: '_myScratchLayer' });
-markVolatile(scratchLayer);
+const scratch = new VectorLayer({});
+markVolatile(scratch);
+app.layers.add(scratch);
 ```

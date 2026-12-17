@@ -13,8 +13,7 @@ them redundantly and based on different technologies.
 
 ## [Maps](./documentation/maps.md)
 
-Allows rendering content on three different maps. This allows to select the best technology for a specific usecase, but
-still work with the same API.
+Use the same API for four map types.
 
 - 2D Map using OpenLayers
 - 3D Map using CesiumJS
@@ -23,10 +22,9 @@ still work with the same API.
 
 ## [VcsApp](./documentation/vcsApp.md)
 
-A main class to manage items (`maps`, `layers`, `viewpoints`, `styles`). The VcsApp has a API to add/get/list
-items in different Collections. For example the LayerCollection: `const layer = vcsApp.layers.getByKey('myLayerName');`
-The VcsApp also provides an API to parse and serialize `Modules`. An Item can be added via parsing of a module or directly
-via the API.
+A `VcsApp` manages maps, layers, viewpoints and styles. Load [modules](./documentation/vcsModule.md)
+or work directly with the app's [collections](./documentation/collections.md), for example
+`const layer = vcsApp.layers.getByKey('myLayerName');`.
 
 ## [Layers](./documentation/layers.md)
 
@@ -103,10 +101,6 @@ of the Feature.
 - Render a Feature as a Classification Primitive to classifiy other content.
 
 For more options, see [VectorProperties](./src/layer/vectorProperties.ts).
-
-## Categories
-
-Categories is a concept to serialize and parse arbitrary JSON Objects from a Module.
 
 ## OpenLayers/CesiumJS
 

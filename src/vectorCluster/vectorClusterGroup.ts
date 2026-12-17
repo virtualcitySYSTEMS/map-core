@@ -107,6 +107,9 @@ export default class VectorClusterGroup extends VcsObject {
 
   private _activeSourceListeners = new Map<VectorLayer, () => void>();
 
+  /** the listeners waiting for the source of an active layer to become ready */
+  private _pendingSourceListeners = new Map<VectorLayer, () => void>();
+
   private _source = new ClusterEnhancedVectorSource({});
 
   private _featureVisibility = new FeatureVisibility();
@@ -300,13 +303,21 @@ export default class VectorClusterGroup extends VcsObject {
         this._activeSourceListeners.set(layer, () => {
           unByKey(listeners);
         });
-      } else {
-        source.once('change', this._handleActivation.bind(this, layer));
+      } else if (!this._pendingSourceListeners.has(layer)) {
+        const key = source.once('change', () => {
+          this._pendingSourceListeners.delete(layer);
+          this._handleActivation(layer);
+        });
+        this._pendingSourceListeners.set(layer, () => {
+          unByKey(key);
+        });
       }
     }
   }
 
   private _handleDeactivation(layer: VectorLayer): void {
+    this._pendingSourceListeners.get(layer)?.();
+    this._pendingSourceListeners.delete(layer);
     if (this._activeSourceListeners.has(layer)) {
       const source = layer.getSource();
       source
@@ -480,13 +491,19 @@ export default class VectorClusterGroup extends VcsObject {
   }
 
   destroy(): void {
-    this._featureVisibility.destroy();
-    [...this._layerListeners.values()].forEach((arr) => {
-      arr.forEach((cb) => {
-        cb();
-      });
+    // a replaced group is not removed from the maps, so its implementations are destroyed here. They go first, so
+    // removing the features of the layers below does not redraw them.
+    this._activeMaps.clear();
+    this.getImplementations().forEach((impl) => {
+      impl.destroy();
     });
-    this._layerListeners.clear();
+    this._implementations.clear();
+    // stops listening to the layers and their sources, and removes their features
+    [...this._layerListeners.keys()].forEach((layer) => {
+      this.removeLayer(layer);
+    });
+    this._source.clear(true);
+    this._featureVisibility.destroy();
     super.destroy();
   }
 }

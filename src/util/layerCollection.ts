@@ -51,7 +51,7 @@ class LayerCollection extends IndexedCollection<Layer> {
     return collection;
   }
 
-  private _layerEventListeners: Record<string, (() => void)[]>;
+  private _layerEventListeners = new Map<Layer, (() => void)[]>();
 
   private _zIndexSymbol: symbol;
 
@@ -86,7 +86,6 @@ class LayerCollection extends IndexedCollection<Layer> {
   constructor(options: LayerCollectionOptions = {}) {
     super();
 
-    this._layerEventListeners = {};
     this._zIndexSymbol = Symbol('zIndex');
     this.stateChanged = new VcsEvent();
     this.exclusiveManager = new ExclusiveManager();
@@ -203,7 +202,7 @@ class LayerCollection extends IndexedCollection<Layer> {
         ),
       );
     }
-    this._layerEventListeners[layer.name] = listeners;
+    this._layerEventListeners.set(layer, listeners);
   }
 
   /**
@@ -290,43 +289,43 @@ class LayerCollection extends IndexedCollection<Layer> {
   }
 
   /**
-   * Adds a layer to the collection. Can optionally be passed an index at which to insert the layer.
-   * The layer locale will be set to the same locale of the layerCollection. This will trigger a forceRedraw
-   * of the layer if the layer locale is different and the layer is locale aware.
+   * Adds a layer to the collection. Can optionally be passed an index at which to insert the layer, otherwise it is
+   * inserted by its z index. The layer locale will be set to the same locale of the layerCollection. This will trigger
+   * a forceRedraw of the layer if the layer locale is different and the layer is locale aware.
    * @param  layer
    * @param  index
-   * @returns  returns the layer index or null, if the layers name is not unique
+   * @returns  returns the layer index
    */
-  add(layer: Layer, index?: number): number | null {
-    let usedIndex: number | null | undefined = index;
-    if (index == null) {
-      usedIndex = this._findZIndexPosition(layer.zIndex);
-    }
-    const insertedAt = super.add(layer, usedIndex);
-    if (insertedAt != null) {
-      // @ts-expect-error: z index is undefined
-      layer[this._zIndexSymbol] = layer.zIndex;
-      layer.setGlobalHider(this._globalHider);
-      layer.locale = this.locale;
-      this._ensureLocalZIndex(layer);
-      this._listenToLayerEvents(layer);
-      this.exclusiveManager.registerLayer(layer);
-      if ((layer as VectorLayer).vectorClusterGroup) {
-        this._vectorClusterGroups
-          .getByKey((layer as VectorLayer).vectorClusterGroup)
-          ?.addLayer(layer as VectorLayer);
-      }
-    }
-    return insertedAt;
+  protected _insert(layer: Layer, index?: number | null): number {
+    const usedIndex =
+      index == null ? this._findZIndexPosition(layer.zIndex) : index;
+    return super._insert(layer, usedIndex);
   }
 
-  protected _remove(layer: Layer): number {
-    if (this._layerEventListeners[layer.name]) {
-      this._layerEventListeners[layer.name].forEach((cb) => {
-        cb();
-      });
-      delete this._layerEventListeners[layer.name];
+  /**
+   * Connects the layer before added is raised: the global hider, locale, z index, exclusivity, cluster group and the
+   * listeners to its events.
+   */
+  protected _setupItem(layer: Layer): void {
+    // @ts-expect-error: z index is undefined
+    layer[this._zIndexSymbol] = layer.zIndex;
+    layer.setGlobalHider(this._globalHider);
+    layer.locale = this.locale;
+    this._ensureLocalZIndex(layer);
+    this._listenToLayerEvents(layer);
+    this.exclusiveManager.registerLayer(layer);
+    if ((layer as VectorLayer).vectorClusterGroup) {
+      this._vectorClusterGroups
+        .getByKey((layer as VectorLayer).vectorClusterGroup)
+        ?.addLayer(layer as VectorLayer);
     }
+  }
+
+  protected _teardownItem(layer: Layer): void {
+    this._layerEventListeners.get(layer)?.forEach((cb) => {
+      cb();
+    });
+    this._layerEventListeners.delete(layer);
     // @ts-expect-error: z index is undefined
     delete layer[this._zIndexSymbol];
     layer.setGlobalHider();
@@ -336,7 +335,6 @@ class LayerCollection extends IndexedCollection<Layer> {
         .getByKey((layer as VectorLayer).vectorClusterGroup)
         ?.removeLayer(layer as VectorLayer);
     }
-    return super._remove(layer);
   }
 
   protected _move(
@@ -351,30 +349,13 @@ class LayerCollection extends IndexedCollection<Layer> {
     return target;
   }
 
-  clear(): void {
-    Object.values(this._layerEventListeners)
-      .flat()
-      .forEach((r) => {
-        r();
-      });
-    this._array.forEach((l) => {
-      // @ts-expect-error: z index is undefined
-      delete l[this._zIndexSymbol];
-    });
-
-    this.exclusiveManager.clear();
-    this._layerEventListeners = {};
-    super.clear();
-  }
-
   destroy(): void {
-    Object.values(this._layerEventListeners)
-      .flat()
-      .forEach((r) => {
+    this._layerEventListeners.forEach((listeners) => {
+      listeners.forEach((r) => {
         r();
       });
-
-    this._layerEventListeners = {};
+    });
+    this._layerEventListeners.clear();
     this.exclusiveManager.destroy();
     this._globalHider.destroy();
     this._vectorClusterGroupListeners?.();

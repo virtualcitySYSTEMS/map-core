@@ -37,7 +37,7 @@ class ExclusiveManager {
     const { exclusiveGroups } = layer;
     if (exclusiveGroups.length > 0) {
       exclusiveGroups.forEach((group) => {
-        this.layers.get(group)!.delete(layer);
+        this.layers.get(group)?.delete(layer);
       });
     }
   }

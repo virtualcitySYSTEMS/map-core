@@ -250,7 +250,7 @@ class FeatureStoreLayer extends VectorLayer {
         dynamicStyle: true,
       });
       if (style) {
-        this._defaultStyle = style;
+        this.defaultStyle = style;
         this.setStyle(style);
       }
       this.addFeatures(features);

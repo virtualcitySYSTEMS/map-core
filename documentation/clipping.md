@@ -82,8 +82,9 @@ Each ClippingPolygonObject describes a region to be clipped and holds informatio
 
 > Note: Cesium Entities cannot be targeted by ClippingPolygonObjects. Use ClippingObjects with ClippingPlanes instead.
 
-The [VcsApp](./vcsApp.md) has a clippingPolygons collection serializing and deserializing ClippingPolygonObject definitions.
-The ClippingPolygonObjectCollection tracks the map collection and adds listener to:
+The [VcsApp](./vcsApp.md) stores polygon definitions in `app.clippingPolygons`. During module startup it activates polygons with `activeOnStartup`. For runtime additions and replacements, call `activate()` yourself when needed. Adding an already active polygon applies it to active Cesium maps immediately.
+
+The collection tracks changes to the maps and their visualizations.
 
 - map state to apply ClippingPolygons on activation of a CesiumMap
 - change of visualizations to apply or remove ClippingPolygons to/from added/removed Cesium3DTilests

@@ -9,6 +9,7 @@ import { HeadingPitchRoll } from '@vcmap-cesium/engine';
 import { getLogger } from '@vcsuite/logger';
 import { check } from '@vcsuite/check';
 import CesiumMap from '../../map/cesiumMap.js';
+import MapState from '../../map/mapState.js';
 import { getSplineAndTimesForInstance } from './flightHelpers.js';
 import FlightInstance from './flightInstance.js';
 import VcsEvent from '../../vcsEvent.js';
@@ -122,24 +123,22 @@ export async function createFlightPlayer(
 
   let quaternionSpline: QuaternionSpline | undefined;
 
-  let postRenderListener: (() => void) | undefined;
+  let removePlaybackListeners: (() => void) | undefined;
 
   let resetMapControls: (() => void) | undefined;
 
   let backedBeforeTimeout: NodeJS.Timeout | undefined;
 
+  const releasePlayback = (): void => {
+    removePlaybackListeners?.();
+    removePlaybackListeners = undefined;
+    resetMapControls?.();
+    resetMapControls = undefined;
+  };
+
   const stop = (): void => {
     if (playerState !== 'stopped') {
-      if (postRenderListener) {
-        postRenderListener();
-        postRenderListener = undefined;
-      }
-
-      if (resetMapControls) {
-        resetMapControls();
-        resetMapControls = undefined;
-      }
-
+      releasePlayback();
       setState('stopped');
 
       clock.currentSystemTime = undefined;
@@ -263,21 +262,23 @@ export async function createFlightPlayer(
       setState('playing');
       return;
     }
-    if (postRenderListener) {
-      postRenderListener();
-      postRenderListener = undefined;
-    }
-
-    if (resetMapControls) {
-      resetMapControls();
-      resetMapControls = undefined;
-    }
+    releasePlayback();
 
     const scene = cesiumMap.getScene();
     if (!scene) {
       return;
     }
-    postRenderListener = scene.postRender.addEventListener(cesiumPostRender);
+    const removeRender = scene.postRender.addEventListener(cesiumPostRender);
+    // Release the flight's API lock before MapCollection transfers controls and positions the next map.
+    const removeState = cesiumMap.stateChanged.addEventListener((state) => {
+      if (state === MapState.INACTIVE) {
+        stop();
+      }
+    });
+    removePlaybackListeners = (): void => {
+      removeRender();
+      removeState();
+    };
     clock.currentSystemTime = undefined;
 
     setState('playing');
@@ -305,15 +306,7 @@ export async function createFlightPlayer(
   };
   const destroyed = new VcsEvent<void>();
   const destroy = (): void => {
-    if (postRenderListener) {
-      postRenderListener();
-      postRenderListener = undefined;
-    }
-
-    if (resetMapControls) {
-      resetMapControls();
-      resetMapControls = undefined;
-    }
+    releasePlayback();
 
     if (backedBeforeTimeout != null) {
       clearTimeout(backedBeforeTimeout);
@@ -335,8 +328,9 @@ export async function createFlightPlayer(
         destroy();
       }
     }),
+    // another flight with the name replaces the instance; the instance itself may be added, for example a new flight
     app.flights.added.addEventListener((flight) => {
-      if (flight.name === instance.name) {
+      if (flight !== instance && flight.name === instance.name) {
         destroy();
       }
     }),

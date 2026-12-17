@@ -1,5 +1,6 @@
 import sinon, { type SinonSandbox } from 'sinon';
 import { expect } from 'chai';
+import { getLogger } from '@vcsuite/logger';
 import VcsEvent from '../../src/vcsEvent.js';
 
 describe('VcsEvent', () => {
@@ -100,6 +101,40 @@ describe('VcsEvent', () => {
       const obj = {};
       event.raiseEvent(obj);
       expect(spy).to.have.been.calledWithExactly(obj);
+    });
+  });
+
+  describe('raising an event safely', () => {
+    it('should log an error thrown by a listener and call the other listeners', () => {
+      const error = new Error('listener');
+      const logError = sandbox.stub(getLogger('VcsEvent'), 'error');
+      const spy = sandbox.spy();
+      event.addEventListener(() => {
+        throw error;
+      });
+      event.addEventListener(spy);
+      event.raiseEventSafe(undefined);
+      logError.restore();
+      expect(spy).to.have.been.called;
+      expect(logError).to.have.been.calledWith(sinon.match.string, error);
+    });
+
+    it('should log the rejection of an async listener and call the other listeners', async () => {
+      const error = new Error('async listener');
+      const logError = sandbox.stub(getLogger('VcsEvent'), 'error');
+      const spy = sandbox.spy();
+      event.addEventListener(async () => {
+        await Promise.resolve();
+        throw error;
+      });
+      event.addEventListener(spy);
+      event.raiseEventSafe(undefined);
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+      logError.restore();
+      expect(spy).to.have.been.called;
+      expect(logError).to.have.been.calledWith(sinon.match.string, error);
     });
   });
 

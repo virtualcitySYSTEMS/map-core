@@ -12,10 +12,11 @@ export type HiddenObject = {
 export function createHiddenObjectsCollection(
   getDynamicModuleId: () => string,
   globalHider: GlobalHider,
+  compareModulePriority?: (incoming: string, live: string) => number,
 ): OverrideCollection<HiddenObject> {
   const collection = makeOverrideCollection<HiddenObject>(
     new Collection<HiddenObject>('id'),
-    getDynamicModuleId,
+    { getDynamicModuleId, compareModulePriority },
   );
 
   collection.added.addEventListener(({ id }) => {

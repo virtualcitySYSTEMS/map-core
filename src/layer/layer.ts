@@ -361,10 +361,15 @@ class Layer<
   setGlobalHider(globalHider?: GlobalHider): void {
     check(globalHider, maybe(GlobalHider));
 
-    if (globalHider && this.active) {
-      globalHider.hideObjects(this.hiddenObjectIds);
+    if (this._globalHider === globalHider) {
+      return;
     }
+    const previous = this._globalHider;
     this._globalHider = globalHider;
+    if (this.active) {
+      previous?.showObjects(this.hiddenObjectIds);
+      globalHider?.hideObjects(this.hiddenObjectIds);
+    }
   }
 
   /**
@@ -704,6 +709,10 @@ class Layer<
         }`,
       );
     }
+    // A loading listener may already have deactivated or removed this layer.
+    if (this._state !== LayerState.LOADING) {
+      return;
+    }
     await this.initialize();
     if (this._state !== LayerState.LOADING) {
       return;
@@ -743,11 +752,15 @@ class Layer<
     }
 
     if (this._state === LayerState.INACTIVE) {
-      this._loadingPromise = this._activate().catch((err: unknown) => {
+      const loadingPromise = this._activate().catch((err: unknown) => {
         this._state = LayerState.INACTIVE;
         return Promise.reject(getCaughtError(err));
       });
-      return this._loadingPromise;
+      // not if a loading listener deactivated the layer: the next call has to activate it again
+      if (this.loading) {
+        this._loadingPromise = loadingPromise;
+      }
+      return loadingPromise;
     }
 
     return Promise.resolve();

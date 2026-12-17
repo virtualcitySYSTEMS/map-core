@@ -25,6 +25,7 @@ import type PanoramaMap from '../map/panoramaMap.js';
 import PanoramaFeatureHighlight from '../interaction/panoramaFeatureHighlight.js';
 import { EventType } from '../interaction/interactionType.js';
 import { getCaughtError } from './error.js';
+import { destroyCollection } from '../vcsModuleHelpers.js';
 
 export type MapCollectionInitializationError = {
   error: Error;
@@ -108,7 +109,8 @@ class MapCollection extends Collection<VcsMap> {
   private _panoramaTileHighlight = new PanoramaFeatureHighlight();
 
   /**
-   * Called, if a map fails to initialize. The map causing the error will be removed from the collection.
+   * Called once, if a map fails to initialize on setActiveMap. The map is failed and stays in the collection, so its
+   * module is still saved with it. Activating it activates a fallback map instead.
    */
   initializeError = new VcsEvent<MapCollectionInitializationError>();
 
@@ -133,7 +135,7 @@ class MapCollection extends Collection<VcsMap> {
    */
   readonly navigation: Navigation;
 
-  private _mapPointerListeners: (() => void)[] = [];
+  private _mapPointerListeners = new Map<VcsMap, () => void>();
 
   private _splitPosition = 0.5;
 
@@ -286,40 +288,43 @@ class MapCollection extends Collection<VcsMap> {
   }
 
   /**
-   * Adds a map to the collection. This will set the collections target
-   * and the collections  on the map.
-   * It will add map event listeners and pass them to the event handler of this collection.
+   * Sets the target and the layer collection of the collection on a map, before added is raised. Passes the pointer
+   * events of the map to the event handler of this collection.
    */
-  add(map: VcsMap): number | null {
-    const added = super.add(map);
-    if (added !== null) {
-      this._mapPointerListeners.push(
-        map.pointerInteractionEvent.addEventListener(
-          this.eventHandler.handleMapEvent.bind(this.eventHandler),
-        ),
-      );
-      map.layerCollection = this._layerCollection;
-      map.setTarget(this._target);
-    }
-    return added;
+  protected _setupItem(map: VcsMap): void {
+    this._mapPointerListeners.set(
+      map,
+      map.pointerInteractionEvent.addEventListener(
+        this.eventHandler.handleMapEvent.bind(this.eventHandler),
+      ),
+    );
+    map.layerCollection = this._layerCollection;
+    map.setTarget(this._target);
   }
 
-  protected _remove(map: VcsMap): number {
-    if (this._activeMap === map) {
-      this._postRenderListener();
-      this._postRenderListener = (): void => {};
-      this._cachedViewpoint = map.getViewpointSync();
-      if (this._target) {
-        const mapClassName = this._activeMap.className;
-        this._target.classList.remove(mapClassName);
+  /**
+   * Deactivates the map, if it is the active map, and detaches it from the target and the layer collection. The map is
+   * detached even if its deactivation throws, for example in a state listener.
+   */
+  protected _teardownItem(map: VcsMap): void {
+    this._mapPointerListeners.get(map)?.();
+    this._mapPointerListeners.delete(map);
+    try {
+      if (this._activeMap === map) {
+        this._postRenderListener();
+        this._postRenderListener = (): void => {};
+        this._cachedViewpoint = map.getViewpointSync();
+        if (this._target) {
+          const mapClassName = this._activeMap.className;
+          this._target.classList.remove(mapClassName);
+        }
+        this._activeMap = null;
+        map.deactivate();
       }
-      this._activeMap = null;
-    }
-    if (this.has(map)) {
+    } finally {
       map.setTarget(null);
       map.layerCollection = new LayerCollection();
     }
-    return super._remove(map);
   }
 
   private _setActiveMapCSSClass(): void {
@@ -352,7 +357,7 @@ class MapCollection extends Collection<VcsMap> {
     if (fallbackMap) {
       const fMap = this.getByKey(fallbackMap);
       if (fMap && fMap !== map) {
-        return fMap;
+        return fMap.failed ? null : fMap;
       } else {
         getLogger().warning(
           `the fallback map with the name: ${fallbackMap} is missconfigured`,
@@ -364,7 +369,30 @@ class MapCollection extends Collection<VcsMap> {
 
   private _getFallbackMapOrDefault(map: VcsMap): null | VcsMap {
     const fallbackMap = this._getFallbackMap(map);
-    return fallbackMap || this.getByType('OpenlayersMap')[0] || this._array[0];
+    const usable = this._array.filter((m) => !m.failed);
+    return (
+      fallbackMap ||
+      usable.find((m) => m.className === 'OpenlayersMap') ||
+      usable[0]
+    );
+  }
+
+  /**
+   * Activates another map in place of a failed one. A failed map is never the fallback, so circular fallbacks end.
+   * @returns whether there is a map to fall back to
+   */
+  private async _activateFallback(map: VcsMap): Promise<boolean> {
+    const fallbackMap = this._getFallbackMapOrDefault(map);
+    if (!map.fallbackMap && map.fallbackToCurrentMap && this._activeMap) {
+      this.fallbackMapActivated.raiseEvent(map);
+      return true;
+    }
+    if (fallbackMap) {
+      this.fallbackMapActivated.raiseEvent(map);
+      await this.setActiveMap(fallbackMap.name);
+      return true;
+    }
+    return false;
   }
 
   private async _setActiveMap(
@@ -379,22 +407,35 @@ class MapCollection extends Collection<VcsMap> {
       }
     }
 
+    // Hand the movement restrictions over before awaiting: a call, which supersedes this one, takes them from this map.
     const previousMap = this._activeMap;
-    this._activeMap = map;
-    await this._activeMap.activate();
-    this._setActiveMapCSSClass();
-
-    if (viewpoint) {
-      await this._activeMap.gotoViewpoint(viewpoint);
-    }
-
-    const disableMapControlOptions: DisableMapControlOptions = {
+    const restrictions: DisableMapControlOptions = {
       apiCalls: !!previousMap?.movementApiCallsDisabled,
       keyEvents: !!previousMap?.movementKeyEventsDisabled,
       pointerEvents: !!previousMap?.movementPointerEventsDisabled,
     };
-    map.disableMovement(disableMapControlOptions);
     previousMap?.disableMovement(false);
+    map.disableMovement(restrictions);
+    this._activeMap = map;
+    await map.activate();
+    if (this._activeMap !== map) {
+      return;
+    }
+    this._setActiveMapCSSClass();
+
+    if (viewpoint) {
+      await map.gotoViewpoint(viewpoint);
+      if (this._activeMap !== map) {
+        return;
+      }
+    }
+
+    // apply the restrictions again: a map applies them to its controls only once it is initialized
+    map.disableMovement({
+      apiCalls: map.movementApiCallsDisabled,
+      keyEvents: map.movementKeyEventsDisabled,
+      pointerEvents: map.movementPointerEventsDisabled,
+    });
 
     this.clippingObjectManager.mapActivated(map);
     this.navigation.mapActivated(map);
@@ -407,6 +448,9 @@ class MapCollection extends Collection<VcsMap> {
     this.mapActivated.raiseEvent(map);
   }
 
+  /**
+   * Activates a panorama map with the given image. If the map fails to initialize, the current map stays active.
+   */
   async activatePanoramaMap(
     map: PanoramaMap,
     panoramaImage: PanoramaImage,
@@ -417,6 +461,28 @@ class MapCollection extends Collection<VcsMap> {
       );
       return;
     }
+    if (map.failed) {
+      getLogger('MapCollection').warning(
+        `map ${map.name} failed to initialize and cannot be activated`,
+      );
+      return;
+    }
+
+    // initialize before the current map is deactivated: if it fails, the current map stays active
+    try {
+      await map.initialize();
+    } catch (err: unknown) {
+      // a concurrent call may already have handled the failure
+      if (!map.failed) {
+        getLogger('MapCollection').error(getCaughtError(err).message);
+        map.setFailed();
+        this.initializeError.raiseEventSafe({
+          map,
+          error: getCaughtError(err),
+        });
+      }
+      return;
+    }
 
     const viewpoint = getViewpointForPanoramaImage(panoramaImage);
     if (this._activeMap?.className === 'CesiumMap') {
@@ -425,6 +491,11 @@ class MapCollection extends Collection<VcsMap> {
       viewpoint.animate = true;
       viewpoint.duration = 1;
       await this._activeMap.gotoViewpoint(viewpoint);
+    }
+
+    // the map may be removed while it initializes or the current map moves
+    if (!this._array.includes(map)) {
+      return;
     }
 
     map.setCurrentImage(panoramaImage);
@@ -438,6 +509,7 @@ class MapCollection extends Collection<VcsMap> {
    * Sets the active map. This will 1. get the current viewpoint of an acitve map (if one is set) 2.
    * determine that the map to be activated can show this viewpoint or has no fallback map set and 3.
    * activates the map 4. calls gotoViewpoint with the previous maps viewpoint
+   * If the map fails to initialize, a fallback map is activated instead. Rejects, if there is none.
    */
   async setActiveMap(mapName: string): Promise<void> {
     const map = this.getByKey(mapName);
@@ -445,6 +517,15 @@ class MapCollection extends Collection<VcsMap> {
       getLogger('MapCollection').warning(
         `could not find map with name ${mapName}`,
       );
+      return Promise.resolve();
+    }
+
+    if (map.failed) {
+      if (!(await this._activateFallback(map))) {
+        getLogger('MapCollection').warning(
+          `map ${mapName} failed to initialize and there is no map to fall back to`,
+        );
+      }
       return Promise.resolve();
     }
 
@@ -459,26 +540,29 @@ class MapCollection extends Collection<VcsMap> {
       );
     }
 
+    // the map may be replaced while it initializes: its replacement is activated instead
+    const replacedMeanwhile = (): boolean => this.getByKey(mapName) !== map;
     try {
       await map.initialize();
     } catch (err: unknown) {
+      // a concurrent call may already have handled the failure
+      if (replacedMeanwhile() || map.failed) {
+        return this.setActiveMap(mapName);
+      }
       // typically unsupported webGL and cesium map
       getLogger('MapCollection').error(getCaughtError(err).message);
-      this.remove(map);
-      const fallbackMap = this._getFallbackMapOrDefault(map);
-      this.initializeError.raiseEvent({
+      map.setFailed();
+      this.initializeError.raiseEventSafe({
         map,
         error: getCaughtError(err),
       });
-      if (!map.fallbackMap && map.fallbackToCurrentMap && this._activeMap) {
-        this.fallbackMapActivated.raiseEvent(map);
-        return Promise.resolve();
+      if (!(await this._activateFallback(map))) {
+        throw new Error('cannot activate a single map');
       }
-      if (fallbackMap) {
-        this.fallbackMapActivated.raiseEvent(map);
-        return this.setActiveMap(fallbackMap.name);
-      }
-      throw new Error('cannot activate a single map');
+      return Promise.resolve();
+    }
+    if (replacedMeanwhile()) {
+      return this.setActiveMap(mapName);
     }
 
     if (this._activeMap === map) {
@@ -521,6 +605,9 @@ class MapCollection extends Collection<VcsMap> {
         }
       }
 
+      if (replacedMeanwhile()) {
+        return this.setActiveMap(mapName);
+      }
       this._cachedViewpoint = null;
     }
 
@@ -593,10 +680,7 @@ class MapCollection extends Collection<VcsMap> {
 
   destroy(): void {
     super.destroy();
-    [...this._layerCollection].forEach((l) => {
-      l.destroy();
-    });
-    this._layerCollection.destroy();
+    destroyCollection(this._layerCollection);
     this._panoramaImageSelection.destroy();
     this._panoramaTileHighlight.destroy();
     this.eventHandler.destroy();
@@ -610,7 +694,7 @@ class MapCollection extends Collection<VcsMap> {
     this._mapPointerListeners.forEach((cb) => {
       cb();
     });
-    this._mapPointerListeners = [];
+    this._mapPointerListeners.clear();
 
     this._target = null;
   }

@@ -3,8 +3,8 @@ import { expect } from 'chai';
 import { describe } from 'mocha';
 import getDummyFlight from './getDummyFlightInstance.js';
 import { getVcsEventSpy, setCesiumMap } from '../../helpers/cesiumHelpers.js';
-import type { FlightInstance, FlightPlayer } from '../../../../index.js';
-import { FlightCollection, VcsApp } from '../../../../index.js';
+import type { FlightPlayer } from '../../../../index.js';
+import { FlightCollection, FlightInstance, VcsApp } from '../../../../index.js';
 
 describe('FlightCollection', () => {
   let flightCollection: FlightCollection;
@@ -78,11 +78,12 @@ describe('FlightCollection', () => {
     before(async () => {
       flight = getDummyFlight();
       flightCollection = new FlightCollection(app);
+      flightCollection.add(flight);
       FP = await flightCollection.setPlayerForFlight(flight);
       playerChangedSpy = getVcsEventSpy(flightCollection.playerChanged, sinon);
       destroyedSpy = getVcsEventSpy(FP!.destroyed, sinon);
       FP!.play();
-      flightCollection.remove(flight);
+      expect(flightCollection.remove(flight)).to.be.true;
     });
 
     it('should stop and destroy the flight player', () => {
@@ -93,6 +94,32 @@ describe('FlightCollection', () => {
     it('should raise playerChanged event and unset the player', () => {
       expect(playerChangedSpy).to.have.been.calledOnceWith(undefined);
       expect(flightCollection).to.have.property('player', undefined);
+    });
+  });
+
+  describe('removing a flight, which is not a member', () => {
+    let member: FlightInstance;
+    let player: FlightPlayer | undefined;
+
+    before(async () => {
+      member = getDummyFlight();
+      flightCollection = new FlightCollection(app);
+      flightCollection.add(member);
+      player = await flightCollection.setPlayerForFlight(member);
+      player!.play();
+    });
+
+    after(() => {
+      player?.stop();
+      member.destroy();
+    });
+
+    it('should not stop the player of the member with the same name', () => {
+      const impostor = new FlightInstance({ name: member.name });
+      expect(flightCollection.remove(impostor)).to.be.false;
+      expect(player).to.have.property('state', 'playing');
+      expect(flightCollection).to.have.property('player', player);
+      impostor.destroy();
     });
   });
 });

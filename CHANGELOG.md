@@ -14,7 +14,57 @@
 - Changed template placeholders starting with `'` to be string literals: `{{ 'foo' }}` renders `foo` instead of looking up the property `'foo'`, and `{{#t 'my.key'}}` translates `my.key` instead of `'my.key'` (quotes included).
 - Changed template placeholder parsing: placeholders and block tags end at the first closing delimiter (`}}`), so their content may contain `}` (e.g. `{{ ["concat", "}", "a"] }}`, `{{#if ["==", ["get", "a"], "}"]}}`). A placeholder containing `{{` renders the inner placeholder and keeps the outer `{{` as text. Block tags outside of a block (`{{else}}`, `{{elseif a}}`) are kept as text and log a warning, instead of being rendered as an empty string.
 
-### Features
+##### Collections
+
+See the [collection guide](documentation/collections.md) for examples and the callback policy.
+
+- `Collection` and `IndexedCollection` constructors and `from` accept a string or symbol property (including the empty string). Other values throw `TypeError`.
+- Removed unkeyed collections: `false` is no longer a supported unique key and throws `TypeError`. `uniqueKey` is always defined, `hasKey` always returns a boolean and `indexOfKey` a number. Use an array for primitives or repeated references.
+- `add` returns the insertion index captured before `added` or `null` on rejection. Index zero is a success. `remove` returns a boolean. Subclass overrides must return that result.
+- `IndexedCollection.get` returns `T | undefined`. `add` and `moveTo` clamp integer indices and throw `RangeError` for fractions, `NaN` and infinities. `raise` and `lower` throw `RangeError` for `NaN`. Removed `previousIndexSymbol`. Capture `indexOf(item)` before removal.
+- Iteration is live. Iterate `[...collection]` when changing membership during traversal.
+- `added`, `removed` and `moved` are readonly. Core logs listener errors and continues notifying listeners. Validate before mutation. Callbacks may read the collection and modify other collections. Wait until the operation returns before modifying the same collection or its kept configs. This policy also covers setup, teardown, conversion and placement. Core does not enforce it.
+- Subclasses use `_setupItem` before `added` and `_teardownItem` before `removed`. `clear` detaches and tears down all members before publishing removals in order. Teardown errors are logged.
+- `ClippingPolygonObjectCollection` no longer activates `activeOnStartup` items on insertion. `VcsApp` still activates them during module startup. Activate runtime additions and replacements yourself. Already active items join active Cesium maps.
+
+##### Override collections
+
+- Changed `makeOverrideCollection` to take an empty collection and an options object with `getDynamicModuleId` and optional `compareModulePriority`, `serializeItem`, `deserializeItem`, `ctor` and `determineShadowIndex`. The decorated collection keeps its identity. `determineShadowIndex(incoming, displaced, index)` gets the incoming item first, when it shadows the live item, when `replaceConfig` replaces it and when a shadow is restored, and the index of the displaced item.
+- Collection subclasses decorated with `makeOverrideCollection` must validate items in the protected `_replace` and compute their position in `_insert`. The override collection inserts through `_replace`, so an override of the public `add` is not called.
+- Use `isOverrideCollection(value)` in place of the marker symbol and `getShadowedItems(moduleId)` in place of `shadowMap`. Replace `replace(item)` with `replaceConfig(current, config)`. `replaced`, `renamed` and their payloads are readonly. Core logs listener errors and destroys the outgoing item after `replaced`.
+- `remove` and `clear` of override collections destroy the removed items after `removed`, as `removeModule` does. This includes the collections of `VcsApp`. Remove your own `destroy` calls and do not use or add a removed item again: create a new one from its config. Plain collections still leave their items to the caller.
+- `remove` restores the previous owner synchronously after `removed`. Failed restoration keeps the unresolved config and tries the next shadow. `clear` drops all shadows and kept configs before publishing removals.
+- App collections reject writes over a later module's live key. Selecting an editing target leaves priority unchanged. Standalone collections default to equal priority. Use `getKeyConflict` to check a proposed write. A blocked runtime import skips that key and continues the batch.
+- `override` returns `null` and logs a warning if the incoming module already holds the key. Use `replaceConfig` for edits. Direct `add` respects unresolved owners.
+- The first occurrence of a key in `parseItems` owns it even if unresolved. Later occurrences in the batch are kept as duplicates. Keys held from previous calls are skipped with a warning. Use `keptConfigs.apply` or remove the entry before reusing a key.
+- `parseItems` passes a structured clone of each config to the deserializer, preserving top-level symbol keys. Without a deserializer, the item is a separate object, not the config itself. Pass plain data such as GeoJSON and unwrap Vue proxies first. A config which cannot be cloned is logged and skipped without keeping a copy.
+- `parseItems` returns directly instead of a promise, and deserializers must synchronously return an item or `null`. A deserializer returning a promise or thenable is logged as failed and the config is kept. Core logs later rejections and destroys late results unless already members.
+
+##### Maps
+
+- A map which fails to initialize stays in its `MapCollection` with the new state `MapState.FAILED`, so its module is still saved with it. `removed` is no longer raised for it. Check `map.failed` and listen to `map.stateChanged` to hide its controls. Activating it again activates the fallback map. To try again, create a new instance, for example with `replaceConfig`. Core logs errors of `initializeError` listeners. See [the documentation](documentation/maps.md#maps-which-fail-to-initialize).
+
+##### Categories
+
+- Removed categories from Core. They move to `@vcmap/ui`. This removes `VcsApp.categories`, `Category`, `CategoryCollection`, `categoryClassRegistry`, `VcsApp.categoryClassRegistry`, `VcsApp.categoryItemClassRegistry` and their types. `VcsModuleConfig` has no `categories` anymore: Core ignores them in a module config and `VcsApp.serializeModule` does not write them.
+
+##### Module loading and saving
+
+- Overrides of the protected `VcsApp._parseModule` must load asynchronous resources, such as plugin code, before parsing their first collection, since collections no longer accept asynchronous deserializers. Once parsing has started, do not await until every collection is parsed. The base method parses synchronously and returns a promise that rejects on failure. Propagate that promise so `addModule` can roll back a failed parse.
+- `serializeModule` includes shadows even at vacant keys, unresolved configs and duplicates. Core retains original config positions where possible and writes owners before their duplicates.
+
+#### Features
+
+##### Collections
+
+- `deserializeItem(config)` creates a detached instance. `replaceConfig` and `renameItem` return a new instance and destroy the outgoing one. Callers handle references and runtime state. All three pass a structured clone to the deserializer and throw before changing the collection, if the config cannot be cloned or converted. Errors while inserting the new item are thrown too. After commit, Core logs listener and disposal errors and returns the replacement.
+- `renameItem` inserts after the source at a free key or shadows an inherited destination. It raises `renamed` before removing the source. It throws a `TypeError` if the current key is not a string, and rejects an empty destination key or one held by the dynamic module. Exported `RenamedEvent`.
+- `hasModuleKey(moduleId, key)` checks live, shadowed and unresolved ownership. A duplicate holds no key. Listen to `shadowsChanged` for shadow metadata. Notifications are synchronous and can repeat during parsing.
+- Added `keptConfigs` to override collections. Use `getEntries(moduleId)`, `remove(moduleId, id)`, `apply(moduleId, id, config?)` and `changed`. Applying a config returns `loaded`, `conflict` or, if it still cannot be loaded, `kept`. Exported `KeptConfigs`, `KeptConfig`, `KeptConfigReason` (`unresolved` or `duplicate`) and `ApplyConfigResult`.
+- Added an optional `onSkipped` callback to `serializeModule` of override collections, to leave out items which cannot be serialized instead of throwing.
+- Added `VcsEvent.raiseEventSafe`, which logs errors thrown by listeners and calls the remaining listeners.
+
+##### Other features
 
 - Added `OGCMapLayer` to display map images of an OGC API - Maps service in 2D and 3D, see [the documentation](documentation/OGCAPIServices.md).
 - Export `ImageStyleOptions` type and `getRegularShapeImageUrl`helper
@@ -28,6 +78,8 @@
   - The `formatValue` option converts the values of placeholders to text, e.g. to render objects as JSON.
   - `renderTemplate` accepts array data (`TemplateData`), like `compileTemplate`: `{{0}}-{{1}}`.
 - Added `Feature.getOriginalStyle()`, which returns the style set on a feature, ignoring hidden & highlighted states. In contrast, `Feature.getStyle()` returns the highlight style of highlighted features and an empty style of hidden features.
+- Added `ObliqueMap.currentOrPendingCollection` to read the requested collection during a switch.
+- `FeatureLayer.defaultStyle` can now be set. It replaces the protected `_defaultStyle`.
 
 #### Changes
 
@@ -44,6 +96,44 @@
 - Fixed templates throwing for values which cannot be converted to a string (e.g. `Object.create(null)` or a throwing `toString`). They are rendered as an empty string.
 - Fixed `Feature.clone()` of highlighted or hidden features, which set the highlight style or an empty style on the clone, instead of the features own style.
 - Fixed `VectorLayer.setStyle` and `FeatureStoreLayer.setStyle` resetting the style of highlighted or hidden features, which already have their dedicated style.
+
+##### Modules and collections
+
+- Fixed override collections destroying an item a second time, if a listener already destroyed it, and `override` not adding the item, if destroying the overridden item throws, which left a module only partly loaded. Errors of `destroy` are logged.
+- Fixed an item which cannot be deserialized or inserted aborting the module load. `parseItems` logs the error, keeps the unresolved config and continues. Items of the wrong class are destroyed.
+- Fixed a module failing to load, if a list of items contains `null`. The entry is skipped and an error is logged.
+- Fixed `VcsApp.addModule` rejecting with the error of the cleanup instead of the loading error, if removing the items of a module which failed to load fails as well. The error of the cleanup is logged.
+- Fixed a module continuing to load after its `VcsApp` was destroyed, which also caused an unhandled rejection. `addModule` now rejects and the items of the module are removed.
+- `VcsApp.destroy()` now rejects queued module additions and removals so callers no longer wait indefinitely.
+- `destroyCollection` logs individual destructor failures and continues cleanup, including layers owned by `MapCollection`. `VcsApp` disposes of a shared layer collection once and also handles separate layer collections.
+- Fixed the flight player and the flight visualization being destroyed, if their own flight instance is added to the app.
+- Fixed removing a flight from the `FlightCollection`, which is not a member, stopping the player of the member with the same name.
+- Fixed removing a layer, which is not a member of a `LayerCollection`, disconnecting the member with the same name from its listeners, exclusivity and global hider.
+- Fixed `clear` of `LayerCollection` and `MapCollection` leaving layers connected to the global hider and cluster groups, and maps connected to the target, the layer collection and as the active map.
+
+##### Maps and layers
+
+- Module saves and layer shadows retain a registered style name even when an override looks like the default style.
+- Fixed an oblique map replacing a newer collection, if checking whether an earlier one can show the viewpoint finishes late (`maintainViewpointOnCollectionChange`).
+- Flight playback stops when the Cesium map deactivates, releasing its movement restrictions in time to position the next map.
+- Fixed a layer, which a `stateChanged` listener deactivates while it is loading, still being initialized and ignoring the next `activate` call.
+- Fixed a map staying in the loading state with its element shown, if initializing it on `VcsMap.activate` fails.
+- Fixed `MapCollection.setActiveMap` activating a destroyed map, if the map is replaced while it is initialized. The replacement is activated instead.
+- Fixed `MapCollection.activatePanoramaMap` leaving no map active, if the panorama map fails to initialize. The current map stays active and `initializeError` is raised. A panorama map removed in the meantime is no longer activated.
+- Fixed `MapCollection` continuing activation after the selected map changed during activation or a viewpoint move. Removing the selected map deactivates it.
+- Fixed `MapCollection` losing the movement restrictions of exclusive map controls, if `setActiveMap` is called again while a map is still activating. The restrictions move to the map being activated right away, and the previous map is released right away.
+- Fixed `MapCollection` passing the pointer events of removed maps to its event handler.
+- Fixed an oblique map which was not activated yet loading a destroyed oblique collection, if the collection is overridden or removed before the map is activated. It loads the default collection instead.
+- Fixed an oblique map showing a destroyed collection, if the collection is destroyed while the map is loading it, e.g. by overriding it or removing its module. The shown collection stays, or, if it is destroyed as well, the map falls back to the default collection.
+- Fixed an oblique map showing the default collection instead of the requested one, if the shown collection is destroyed while the requested one is loading.
+- Fixed layers keeping a destroyed style, if the style is replaced, overridden or restored: the `VcsApp` sets the style which takes the name on the layers using the previous one. If no style takes the name, for example after a removal, the layers fall back to their default style and lose the highlight style, instead of drawing nothing and being saved with an inline copy of the style.
+- Fixed items of override collections which are not indexed moving to the end, live and in the saved module, when they are replaced, overridden or restored. This affected the maps, viewpoints, styles, oblique collections, flights, clipping polygons and vector cluster groups of the `VcsApp`. They now keep their position.
+- Fixed replacing a layer by one with another `zIndex` keeping its position, which also saved the previous z index. The layer moves to the position of its new z index.
+- Fixed `ObliqueMap.destroy` and `CesiumMap.destroy` throwing, if the map was used and is already destroyed.
+- Fixed replaced clipping polygons remaining on the maps.
+- Fixed `VectorClusterGroup.destroy` not destroying its implementations and leaving its listeners and the features of its layers behind, which a replaced cluster group leaked. Removing a layer from a cluster group while the layer's source is still loading no longer adds its features once the source is ready.
+- Fixed a replaced or overridden vector cluster group keeping the global hider.
+- Fixed active layers leaving objects hidden after removal, replacement, clearing or a change of global hider.
 
 ### 6.4.0
 

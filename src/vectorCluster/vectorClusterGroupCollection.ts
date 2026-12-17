@@ -12,13 +12,15 @@ export default class VectorClusterGroupCollection extends Collection<VectorClust
   constructor(globalHider: GlobalHider) {
     super();
     this._globalHider = globalHider;
+  }
 
-    this.added.addEventListener((g) => {
-      g.setGlobalHider(this._globalHider);
-    });
-    this.removed.addEventListener((g) => {
-      g.setGlobalHider();
-    });
+  protected _setupItem(g: VectorClusterGroup): void {
+    g.setGlobalHider(this._globalHider);
+  }
+
+  // eslint-disable-next-line class-methods-use-this
+  protected _teardownItem(g: VectorClusterGroup): void {
+    g.setGlobalHider();
   }
 
   /**

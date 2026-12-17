@@ -13,9 +13,9 @@ import {
   serializeLayer,
   deserializeLayer,
 } from './vcsModuleHelpers.js';
+import { rebindStyleByName } from './styleReferences.js';
 import type { OverrideCollection } from './util/overrideCollection.js';
 import makeOverrideCollection from './util/overrideCollection.js';
-import CategoryCollection from './category/categoryCollection.js';
 import MapCollection from './util/mapCollection.js';
 import VcsMap from './map/vcsMap.js';
 import Layer from './layer/layer.js';
@@ -29,13 +29,8 @@ import VcsEvent from './vcsEvent.js';
 import { setDefaultProjectionOptions } from './util/projection.js';
 import ObliqueMap from './map/obliqueMap.js';
 import OverrideClassRegistry from './overrideClassRegistry.js';
-import type {
-  AbstractCtor,
-  CtorType,
-  FeatureProviderClass,
-} from './classRegistry.js';
-import ClassRegistry, {
-  categoryClassRegistry,
+import type { FeatureProviderClass } from './classRegistry.js';
+import {
   featureProviderClassRegistry,
   getObjectFromClassRegistry,
   layerClassRegistry,
@@ -46,7 +41,6 @@ import ClassRegistry, {
 import { detectBrowserLocale } from './util/locale.js';
 import { moduleIdSymbol } from './moduleIdSymbol.js';
 import type LayerCollection from './util/layerCollection.js';
-import type Category from './category/category.js';
 import type TileProvider from './layer/tileProvider/tileProvider.js';
 import type { HiddenObject } from './util/hiddenObjects.js';
 import { createHiddenObjectsCollection } from './util/hiddenObjects.js';
@@ -124,6 +118,8 @@ class VcsApp {
 
   private _styles: OverrideCollection<StyleItem>;
 
+  private _pendingModuleId?: string;
+
   private _modules: IndexedCollection<VcsModule>;
 
   private _hiddenObjects: OverrideCollection<HiddenObject>;
@@ -132,15 +128,11 @@ class VcsApp {
 
   private _flights: OverrideCollection<FlightInstance, FlightCollection>;
 
-  private _categoryClassRegistry: OverrideClassRegistry<
-    typeof Category<any, any>
-  >;
-
-  private _categories: CategoryCollection;
-
   private _displayQuality: DisplayQuality;
 
   private _destroyed: VcsEvent<void>;
+
+  private _isDestroyed = false;
 
   private _moduleMutationChain: {
     running: boolean;
@@ -151,8 +143,6 @@ class VcsApp {
       reject: (reason?: any) => void;
     }>;
   };
-
-  private _categoryItemClassRegistry: OverrideClassRegistry<CtorType<any>>;
 
   private _tileProviderClassRegistry: OverrideClassRegistry<
     typeof TileProvider
@@ -172,6 +162,10 @@ class VcsApp {
     this._dynamicModule = this._defaultDynamicModule;
 
     const getDynamicModuleId = (): string => this._dynamicModule._id;
+    const moduleOptions = {
+      getDynamicModuleId,
+      compareModulePriority: this.compareModulePriority.bind(this),
+    };
     this._dynamicModuleIdChanged = new VcsEvent();
     this._locale = detectBrowserLocale();
     this._localeChanged = new VcsEvent();
@@ -179,55 +173,56 @@ class VcsApp {
     this._mapClassRegistry = new OverrideClassRegistry(mapClassRegistry);
     this._maps = makeOverrideCollection<VcsMap, MapCollection>(
       new MapCollection(),
-      getDynamicModuleId,
-      undefined,
-      deserializeMap.bind(null, this),
-      VcsMap,
+      {
+        ...moduleOptions,
+        deserializeItem: deserializeMap.bind(null, this),
+        ctor: VcsMap,
+      },
     );
     this._layerClassRegistry = new OverrideClassRegistry(layerClassRegistry);
     this._layers = makeOverrideCollection<Layer, LayerCollection>(
       this._maps.layerCollection,
-      getDynamicModuleId,
-      serializeLayer.bind(null, this),
-      deserializeLayer.bind(null, this),
-      Layer,
-      getLayerIndex,
+      {
+        ...moduleOptions,
+        serializeItem: serializeLayer.bind(null, this),
+        deserializeItem: deserializeLayer.bind(null, this),
+        ctor: Layer,
+        determineShadowIndex: (incoming, displaced, index) =>
+          getLayerIndex(incoming, displaced, index, this._layers.zIndexSymbol),
+      },
     );
     this._layers.locale = this.locale;
 
     this._vectorClusterGroups = makeOverrideCollection(
       this._layers.vectorClusterGroups,
-      getDynamicModuleId,
-      undefined,
-      (config) => new VectorClusterGroup(config),
-      VectorClusterGroup,
+      {
+        ...moduleOptions,
+        deserializeItem: (config) => new VectorClusterGroup(config),
+        ctor: VectorClusterGroup,
+      },
     );
 
-    this._obliqueCollections = makeOverrideCollection(
-      new Collection(),
-      getDynamicModuleId,
-      undefined,
-      (config) => new ObliqueCollection(config),
-      ObliqueCollection,
-    );
-    this._viewpoints = makeOverrideCollection(
-      new Collection(),
-      getDynamicModuleId,
-      undefined,
-      deserializeViewpoint,
-      Viewpoint,
-    );
+    this._obliqueCollections = makeOverrideCollection(new Collection(), {
+      ...moduleOptions,
+      deserializeItem: (config) => new ObliqueCollection(config),
+      ctor: ObliqueCollection,
+    });
+    this._viewpoints = makeOverrideCollection(new Collection(), {
+      ...moduleOptions,
+      deserializeItem: deserializeViewpoint,
+      ctor: Viewpoint,
+    });
 
     this._styleClassRegistry = new OverrideClassRegistry(styleClassRegistry);
 
-    this._styles = makeOverrideCollection(
-      new Collection(),
-      getDynamicModuleId,
-      undefined,
-      (styleOptions: StyleItemOptions) =>
+    this._styles = makeOverrideCollection(new Collection(), {
+      ...moduleOptions,
+      deserializeItem: (styleOptions: StyleItemOptions) =>
         getObjectFromClassRegistry(this._styleClassRegistry, styleOptions),
-      StyleItem,
-    );
+      ctor: StyleItem,
+    });
+    // layers reference styles by name: they get the style that takes the name, for example of a module overriding it
+    rebindStyleByName(this._styles, this._layers);
 
     this._modules = new IndexedCollection('_id');
     this._modules.add(this._dynamicModule);
@@ -235,34 +230,28 @@ class VcsApp {
     this._hiddenObjects = createHiddenObjectsCollection(
       getDynamicModuleId,
       this._layers.globalHider,
+      moduleOptions.compareModulePriority,
     );
 
     this._clippingPolygons = makeOverrideCollection(
       new ClippingPolygonObjectCollection(this),
-      getDynamicModuleId,
-      undefined,
-      (clippingPolygonOptions: ClippingPolygonObjectOptions) =>
-        new ClippingPolygonObject(clippingPolygonOptions),
+      {
+        ...moduleOptions,
+        deserializeItem: (
+          clippingPolygonOptions: ClippingPolygonObjectOptions,
+        ) => new ClippingPolygonObject(clippingPolygonOptions),
+      },
     );
 
-    this._flights = makeOverrideCollection(
-      new FlightCollection(this),
-      getDynamicModuleId,
-      undefined,
-      (flightOptions: FlightInstanceOptions) =>
+    this._flights = makeOverrideCollection(new FlightCollection(this), {
+      ...moduleOptions,
+      deserializeItem: (flightOptions: FlightInstanceOptions) =>
         new FlightInstance(flightOptions),
-    );
+    });
 
-    this._categoryClassRegistry = new OverrideClassRegistry(
-      categoryClassRegistry,
-    );
-    this._categories = new CategoryCollection(this);
     this._displayQuality = new DisplayQuality(this);
     this._destroyed = new VcsEvent();
     this._moduleMutationChain = { running: false, items: [] };
-    this._categoryItemClassRegistry = new OverrideClassRegistry(
-      new ClassRegistry(),
-    );
     this._tileProviderClassRegistry = new OverrideClassRegistry(
       tileProviderClassRegistry,
     );
@@ -333,10 +322,6 @@ class VcsApp {
     return this._styles;
   }
 
-  get categories(): CategoryCollection {
-    return this._categories;
-  }
-
   get hiddenObject(): OverrideCollection<HiddenObject> {
     return this._hiddenObjects;
   }
@@ -355,6 +340,17 @@ class VcsApp {
 
   get destroyed(): VcsEvent<void> {
     return this._destroyed;
+  }
+
+  /** Modules load from lowest to highest priority. During parsing the incoming module is last. */
+  compareModulePriority(incoming: string, live: string): number {
+    const rank = (id: string): number =>
+      id === this._pendingModuleId
+        ? this._modules.size
+        : this._modules.indexOfKey(id);
+    const a = rank(incoming);
+    const b = rank(live);
+    return a < 0 || b < 0 ? 0 : a - b;
   }
 
   get modules(): VcsModule[] {
@@ -389,16 +385,6 @@ class VcsApp {
     return this._styleClassRegistry;
   }
 
-  get categoryClassRegistry(): OverrideClassRegistry<
-    typeof Category<any, any>
-  > {
-    return this._categoryClassRegistry;
-  }
-
-  get categoryItemClassRegistry(): OverrideClassRegistry<AbstractCtor> {
-    return this._categoryItemClassRegistry;
-  }
-
   get tileProviderClassRegistry(): OverrideClassRegistry<typeof TileProvider> {
     return this._tileProviderClassRegistry;
   }
@@ -411,6 +397,12 @@ class VcsApp {
     return this._modules.getByKey(id);
   }
 
+  /**
+   * Parses all collections synchronously. A parsing error rejects the returned promise.
+   * A subclass may await resources before parsing its first collection. Propagate the promise from
+   * super._parseModule and wait until all collections have been parsed before awaiting it.
+   */
+  // eslint-disable-next-line @typescript-eslint/require-await -- async turns parsing errors into rejections without yielding between collections.
   protected async _parseModule(module: VcsModule): Promise<void> {
     const { config } = module;
     if (config.projection) {
@@ -418,34 +410,20 @@ class VcsApp {
       setDefaultProjectionOptions(config.projection);
     }
 
-    await this._styles.parseItems(config.styles, module._id);
-    await this._layers.parseItems(config.layers, module._id);
-    await this._vectorClusterGroups.parseItems(
+    this._styles.parseItems(config.styles, module._id);
+    this._layers.parseItems(config.layers, module._id);
+    this._vectorClusterGroups.parseItems(
       config.vectorClusterGroups,
       module._id,
     );
     // TODO add ade here
 
-    await this._obliqueCollections.parseItems(
-      config.obliqueCollections,
-      module._id,
-    );
-    await this._viewpoints.parseItems(config.viewpoints, module._id);
-    await this._maps.parseItems(config.maps, module._id);
-    await this._hiddenObjects.parseItems(config.hiddenObjects, module._id);
-    await this._clippingPolygons.parseItems(
-      config.clippingPolygons,
-      module._id,
-    );
-    await this._flights.parseItems(config.flights, module._id);
-
-    if (Array.isArray(config.categories)) {
-      await Promise.all(
-        config.categories.map(async ({ name, items }) => {
-          await this._categories.parseCategoryItems(name, items, module._id);
-        }),
-      );
-    }
+    this._obliqueCollections.parseItems(config.obliqueCollections, module._id);
+    this._viewpoints.parseItems(config.viewpoints, module._id);
+    this._maps.parseItems(config.maps, module._id);
+    this._hiddenObjects.parseItems(config.hiddenObjects, module._id);
+    this._clippingPolygons.parseItems(config.clippingPolygons, module._id);
+    this._flights.parseItems(config.flights, module._id);
   }
 
   protected async _setModuleState(module: VcsModule): Promise<void> {
@@ -488,8 +466,11 @@ class VcsApp {
 
     if (config.startingMapName) {
       await this._maps.setActiveMap(config.startingMapName);
-    } else if (!this._maps.activeMap && this._maps.size > 0) {
-      await this._maps.setActiveMap([...this._maps][0].name);
+    } else if (!this._maps.activeMap) {
+      const firstMap = [...this._maps].find((map) => !map.failed);
+      if (firstMap) {
+        await this._maps.setActiveMap(firstMap.name);
+      }
     }
 
     if (config.startingViewpointName && this._maps.activeMap) {
@@ -505,11 +486,17 @@ class VcsApp {
   /**
    * When adding multiple modules, adding of previous modules are awaited.
    * If an invalid module is added an error is thrown and already added items of invalid module are removed.
+   * The same applies, if the app is destroyed while the module is loading.
    * @param module
    */
   async addModule(module: VcsModule): Promise<void> {
     check(module, VcsModule);
 
+    const assertNotDestroyed = (): void => {
+      if (this._isDestroyed) {
+        throw new Error('VcsApp was destroyed');
+      }
+    };
     const mutation = async (): Promise<void> => {
       try {
         if (this._modules.hasKey(module._id)) {
@@ -517,12 +504,24 @@ class VcsApp {
           return;
         }
 
+        this._pendingModuleId = module._id;
         await this._parseModule(module);
+        assertNotDestroyed();
         await this._setModuleState(module);
+        assertNotDestroyed();
         this._modules.add(module);
       } catch (err) {
-        await this._removeModule(module._id);
+        try {
+          await this._removeModule(module._id);
+        } catch (cleanupError) {
+          getLogger().error(
+            `Failed to clean up module ${module._id}, which could not be loaded`,
+            cleanupError,
+          );
+        }
         throw err;
+      } finally {
+        this._pendingModuleId = undefined;
       }
     };
     return new Promise((resolve, reject) => {
@@ -551,6 +550,9 @@ class VcsApp {
               item.reject(err);
             })
             .finally(() => {
+              if (this._isDestroyed) {
+                return;
+              }
               this._moduleMutationChain.running = false;
               this._startModuleMutationChain();
             });
@@ -582,9 +584,6 @@ class VcsApp {
     config.hiddenObjects = this._hiddenObjects.serializeModule(moduleId);
     config.clippingPolygons = this._clippingPolygons.serializeModule(moduleId);
     config.flights = this._flights.serializeModule(moduleId);
-    config.categories = [...this._categories]
-      .map((c) => c.serializeModule(moduleId))
-      .filter((c) => !!c);
 
     return config;
   }
@@ -625,6 +624,11 @@ class VcsApp {
     return Promise.resolve();
   }
 
+  /**
+   * Removes a module and its items. Removing the dynamic module does not change the dynamic module: call
+   * setDynamicModule or resetDynamicModule, otherwise new items still belong to the removed module and are not saved.
+   * @param moduleId
+   */
   async removeModule(moduleId: string): Promise<void> {
     const mutation = async (): Promise<void> => {
       const module = this._modules.getByKey(moduleId);
@@ -647,32 +651,36 @@ class VcsApp {
   }
 
   /**
-   * Destroys the app and all its collections, their content and ui managers.
+   * Rejects queued module operations and destroys the app, its collections and their contents.
    */
   destroy(): void {
+    this._isDestroyed = true;
     this._moduleMutationChain.running = false;
-    this._moduleMutationChain.items.splice(0);
+    for (const { reject } of this._moduleMutationChain.items.splice(0)) {
+      reject(new Error('VcsApp was destroyed'));
+    }
     Object.defineProperty(this, '_moduleMutationChain', {
       get() {
         throw new Error('VcsApp was destroyed');
       },
     });
     vcsApps.delete(this._id);
+    // MapCollection destroys its layer collection, which normally is the app's.
+    const sharedLayers = this._maps.layerCollection === this._layers;
     destroyCollection(this._maps);
-    destroyCollection(this._layers);
+    if (!sharedLayers) {
+      destroyCollection(this._layers);
+    }
     destroyCollection(this._obliqueCollections);
     destroyCollection(this._viewpoints);
     destroyCollection(this._flights);
     destroyCollection(this._styles);
-    destroyCollection(this._categories);
     destroyCollection(this._clippingPolygons);
     this._modules.destroy();
     this._hiddenObjects.destroy();
     this._mapClassRegistry.destroy();
     this._layerClassRegistry.destroy();
     this._styleClassRegistry.destroy();
-    this._categoryClassRegistry.destroy();
-    this._categoryItemClassRegistry.destroy();
     this._tileProviderClassRegistry.destroy();
     this._featureProviderClassRegistry.destroy();
     this._displayQuality.destroy();

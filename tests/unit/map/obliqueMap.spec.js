@@ -1,6 +1,7 @@
 import OLMap from 'ol/Map.js';
 import {
   getObliqueCollection,
+  getObliqueMap,
   mercatorCoordinates,
 } from '../helpers/obliqueHelpers.js';
 import ObliqueMap from '../../../src/map/obliqueMap.js';
@@ -53,6 +54,23 @@ describe('ObliqueMap', () => {
 
     it('should set the map initialized', () => {
       expect(map.initialized).to.be.true;
+    });
+  });
+
+  describe('destroying an oblique map', () => {
+    it('should not throw, if the map showing an image is already destroyed', async () => {
+      const map = await getObliqueMap();
+      await map.gotoViewpoint(
+        new Viewpoint({
+          groundPosition: Projection.mercatorToWgs84(mercatorCoordinates),
+          distance: 200,
+        }),
+      );
+      expect(map.currentImage).to.be.an.instanceOf(ObliqueImage);
+      map.destroy();
+      expect(() => {
+        map.destroy();
+      }).to.not.throw();
     });
   });
 

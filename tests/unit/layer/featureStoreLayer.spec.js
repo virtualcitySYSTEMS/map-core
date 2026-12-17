@@ -475,7 +475,7 @@ describe('FeatureStoreLayer', () => {
 
     it('should extend the feature style with the default style, if the defaultLayer style is no a VectorStyleItem', () => {
       feature.vcsMeta = { style: { stroke: { width: 5, fill: '#FF00FF' } } };
-      FS._defaultStyle = new DeclarativeStyleItem({});
+      FS.defaultStyle = new DeclarativeStyleItem({});
       return FS.switchStaticFeatureToDynamic('test').then((f) => {
         expect(f).to.have.property(vectorStyleSymbol);
         expect(f[vectorStyleSymbol])

@@ -1,5 +1,6 @@
 import { expect } from 'chai';
 import sinon from 'sinon';
+import { getLogger } from '@vcsuite/logger';
 import { MapEvent } from 'ol';
 import { JulianDate } from '@vcmap-cesium/engine';
 import { getOpenlayersMap } from '../helpers/openlayersHelpers.js';
@@ -17,6 +18,7 @@ import {
   type CesiumMap,
   type OverrideCollection,
   EventType,
+  moduleIdSymbol,
 } from '../../../index.js';
 import {
   getPanoramaImage,
@@ -318,6 +320,38 @@ describe('MapCollection', () => {
       expect(spy).to.have.been.calledWithExactly(openlayers);
     });
 
+    it('stops activation when a loading listener clears the maps', async () => {
+      const activated = sandbox.spy();
+      mapCollection.mapActivated.addEventListener(activated);
+      openlayers.stateChanged.addEventListener(() => {
+        if (openlayers.loading) {
+          mapCollection.clear();
+        }
+      });
+
+      await mapCollection.setActiveMap(openlayers.name);
+      expect(mapCollection.activeMap).to.be.null;
+      expect(openlayers.active).to.be.false;
+      expect(openlayers.loading).to.be.false;
+      expect(openlayers.mapElement.style.display).to.equal('none');
+      expect(activated).to.not.have.been.called;
+    });
+
+    it('skips activation notifications if the map leaves during a viewpoint move', async () => {
+      await mapCollection.setActiveMap(openlayers.name);
+      sandbox.stub(openlayers, 'getViewpoint').resolves(new Viewpoint({}));
+      sandbox.stub(cesiumMap, 'gotoViewpoint').callsFake(() => {
+        mapCollection.remove(cesiumMap);
+        return Promise.resolve();
+      });
+      const activated = sandbox.spy();
+      mapCollection.mapActivated.addEventListener(activated);
+      await mapCollection.setActiveMap(cesiumMap.name);
+      expect(mapCollection.activeMap).to.be.null;
+      expect(cesiumMap.active).to.be.false;
+      expect(activated).to.not.have.been.called;
+    });
+
     it('should raise the post render event from said map', async () => {
       await mapCollection.setActiveMap(openlayers.name);
       let event = null;
@@ -442,18 +476,28 @@ describe('MapCollection', () => {
 
       describe('map cannot be initialized', () => {
         let fallbackMap: VcsMap;
+        let initialize: sinon.SinonStub;
 
         beforeEach(async () => {
           fallbackMap = await getOpenlayersMap({ name: 'test' });
           mapCollection.add(fallbackMap);
           openlayers.fallbackMap = 'test';
-          sandbox.stub(openlayers, 'initialize').rejects();
+          initialize = sandbox.stub(openlayers, 'initialize').rejects();
         });
 
         it('should raise the initialize error event', async () => {
           const spy = getVcsEventSpy(mapCollection.initializeError, sandbox);
           await mapCollection.setActiveMap(openlayers.name);
           expect(spy).to.have.been.called;
+        });
+
+        it('should have failed the map, once the initialize error event is raised', async () => {
+          let failed: boolean | undefined;
+          mapCollection.initializeError.addEventListener(({ map }) => {
+            ({ failed } = map);
+          });
+          await mapCollection.setActiveMap(openlayers.name);
+          expect(failed).to.be.true;
         });
 
         it('should raise the fallback map activated event', async () => {
@@ -470,9 +514,59 @@ describe('MapCollection', () => {
           expect(mapCollection.activeMap).to.equal(fallbackMap);
         });
 
-        it('should remove the map', async () => {
+        it('should keep the map in the collection', async () => {
+          const removed = getVcsEventSpy(mapCollection.removed, sandbox);
           await mapCollection.setActiveMap(openlayers.name);
-          expect(mapCollection.has(openlayers)).to.be.false;
+          expect(mapCollection.has(openlayers)).to.be.true;
+          expect(removed).to.not.have.been.called;
+        });
+
+        it('should activate the fallback map without initializing the map again', async () => {
+          const error = sandbox.spy();
+          mapCollection.initializeError.addEventListener(error);
+          await mapCollection.setActiveMap(openlayers.name);
+          await mapCollection.setActiveMap(cesiumMap.name);
+          await mapCollection.setActiveMap(openlayers.name);
+          expect(mapCollection.activeMap).to.equal(fallbackMap);
+          expect(initialize).to.have.been.calledOnce;
+          expect(error).to.have.been.calledOnce;
+        });
+
+        it('should raise the initialize error event once for concurrent calls', async () => {
+          const error = sandbox.spy();
+          mapCollection.initializeError.addEventListener(error);
+          await Promise.all([
+            mapCollection.setActiveMap(openlayers.name),
+            mapCollection.setActiveMap(openlayers.name),
+          ]);
+          expect(mapCollection.activeMap).to.equal(fallbackMap);
+          expect(error).to.have.been.calledOnce;
+        });
+
+        it('should not use a failed map as the fallback', async () => {
+          fallbackMap.fallbackMap = openlayers.name;
+          sandbox.stub(fallbackMap, 'initialize').rejects();
+          await mapCollection.setActiveMap(openlayers.name);
+          expect(mapCollection.activeMap).to.equal(cesiumMap);
+        });
+
+        it('should reject, if no map can be activated, and only warn on the next call', async () => {
+          fallbackMap.fallbackMap = openlayers.name;
+          sandbox.stub(fallbackMap, 'initialize').rejects();
+          mapCollection.remove(cesiumMap);
+          let error: unknown;
+          await mapCollection
+            .setActiveMap(openlayers.name)
+            .catch((e: unknown) => {
+              error = e;
+            });
+          expect(error)
+            .to.be.an.instanceOf(Error)
+            .and.to.have.property('message', 'cannot activate a single map');
+          const warning = sandbox.stub(getLogger('MapCollection'), 'warning');
+          await mapCollection.setActiveMap(openlayers.name);
+          expect(warning).to.have.been.calledOnce;
+          expect(mapCollection.activeMap).to.be.null;
         });
       });
     });
@@ -540,6 +634,58 @@ describe('MapCollection', () => {
       expect(panoramaMap.currentPanoramaImage).to.equal(panoramaImage);
     });
 
+    it('should keep the active map, if the panorama map failed', async () => {
+      await mapCollection.setActiveMap(cesiumMap.name);
+      panoramaMap.setFailed();
+      await mapCollection.activatePanoramaMap(panoramaMap, panoramaImage);
+      expect(mapCollection.activeMap).to.equal(cesiumMap);
+      expect(cesiumMap.active).to.be.true;
+    });
+
+    it('should keep the active map, if the panorama map is removed while it initializes', async () => {
+      await mapCollection.setActiveMap(cesiumMap.name);
+      const promise = mapCollection.activatePanoramaMap(
+        panoramaMap,
+        panoramaImage,
+      );
+      mapCollection.remove(panoramaMap);
+      await promise;
+      expect(mapCollection.activeMap).to.equal(cesiumMap);
+      expect(cesiumMap.active).to.be.true;
+      expect(panoramaMap.active).to.be.false;
+    });
+
+    describe('if the panorama map fails to initialize', () => {
+      let initializeError: sinon.SinonSpy;
+
+      beforeEach(async () => {
+        await mapCollection.setActiveMap(cesiumMap.name);
+        sandbox
+          .stub(panoramaMap, 'initialize')
+          .rejects(new Error('WebGL is not supported'));
+        sandbox.stub(getLogger('MapCollection'), 'error');
+        initializeError = sandbox.spy();
+        mapCollection.initializeError.addEventListener(initializeError);
+        await mapCollection.activatePanoramaMap(panoramaMap, panoramaImage);
+      });
+
+      it('should fail the panorama map and keep it in the collection', () => {
+        expect(panoramaMap.failed).to.be.true;
+        expect(mapCollection.has(panoramaMap)).to.be.true;
+      });
+
+      it('should raise the initialize error event', () => {
+        expect(initializeError).to.have.been.calledOnceWith(
+          sinon.match({ map: panoramaMap }),
+        );
+      });
+
+      it('should keep the active map', () => {
+        expect(mapCollection.activeMap).to.equal(cesiumMap);
+        expect(cesiumMap.active).to.be.true;
+      });
+    });
+
     describe('if the current map is a cesium map', () => {
       beforeEach(async () => {
         await mapCollection.setActiveMap(cesiumMap.name);
@@ -569,15 +715,12 @@ describe('MapCollection', () => {
         VcsMap,
         MapCollection,
         VcsMapOptions
-      >(
-        new MapCollection(),
-        () => {
+      >(new MapCollection(), {
+        getDynamicModuleId: () => {
           return 'uuid';
         },
-        undefined,
-        undefined,
-        VcsMap,
-      );
+        ctor: VcsMap,
+      });
     });
 
     afterEach(() => {
@@ -593,6 +736,8 @@ describe('MapCollection', () => {
         const overrideMap = new VcsMap({
           name: 'map',
         });
+        // a module only overrides the items of other modules
+        originalMap[moduleIdSymbol] = 'otherModule';
         mapCollection.add(originalMap);
         await mapCollection.setActiveMap('map');
         mapCollection.override(overrideMap);
@@ -604,6 +749,7 @@ describe('MapCollection', () => {
       it('should synchronize the viewpoint on overriding and setting again an activeMap', async () => {
         const olMap = await getOpenlayersMap({ name: 'map' });
         const olMap2 = await getOpenlayersMap({ name: 'map' });
+        olMap[moduleIdSymbol] = 'otherModule';
         mapCollection.add(olMap);
         await mapCollection.setActiveMap('map');
         const vp = new Viewpoint({
@@ -666,6 +812,36 @@ describe('MapCollection', () => {
       await mapCollection.setActiveMap(openlayers.name);
       expect(openlayers.movementApiCallsDisabled).to.be.true;
       expect(cesiumMap.movementApiCallsDisabled).to.be.false;
+    });
+
+    it('should hand the restrictions to the map, which supersedes a map still activating', async () => {
+      const other = await getOpenlayersMap({ name: 'other' });
+      mapCollection.add(other);
+      mapCollection.requestExclusiveMapControls(
+        disableMovementOptions,
+        () => {},
+      );
+      let release = (): void => {};
+      const activating = new Promise<void>((resolve) => {
+        sandbox.stub(openlayers, 'activate').callsFake(() => {
+          resolve();
+          return new Promise<void>((r) => {
+            release = r;
+          });
+        });
+      });
+      const first = mapCollection.setActiveMap(openlayers.name);
+      await activating;
+      await mapCollection.setActiveMap(other.name);
+      release();
+      await first;
+      expect(mapCollection.activeMap).to.equal(other);
+      expect(other.movementApiCallsDisabled).to.be.true;
+      expect(other.movementKeyEventsDisabled).to.be.true;
+      expect(other.movementPointerEventsDisabled).to.be.true;
+      expect(cesiumMap.movementApiCallsDisabled).to.be.false;
+      expect(openlayers.movementApiCallsDisabled).to.be.false;
+      other.destroy();
     });
 
     it('should reset after calling return function', () => {
@@ -782,6 +958,185 @@ describe('MapCollection', () => {
       expect(mapCollection.panoramaImageSelection.active).to.not.equal(
         EventType.NONE,
       );
+    });
+  });
+
+  describe('setup and teardown of maps', () => {
+    let mapCollection: MapCollection;
+    let map: VcsMap;
+
+    beforeEach(() => {
+      mapCollection = new MapCollection();
+      mapCollection.setTarget(target);
+      map = new OpenlayersMap({ name: 'map' });
+    });
+
+    afterEach(() => {
+      mapCollection.destroy();
+      map.destroy();
+    });
+
+    function raisePointerEvent(): void {
+      // the event handler is stubbed: the payload does not matter
+      const event: unknown = {};
+      map.pointerInteractionEvent.raiseEvent(
+        event as Parameters<typeof map.pointerInteractionEvent.raiseEvent>[0],
+      );
+    }
+
+    it('should have set up the map, when the first added listener is called', () => {
+      const handleMapEvent = sandbox.stub(
+        mapCollection.eventHandler,
+        'handleMapEvent',
+      );
+      const observed: Record<string, unknown> = {};
+      mapCollection.added.addEventListener((m) => {
+        observed.target = m.target;
+        observed.layerCollection = m.layerCollection;
+        raisePointerEvent();
+        observed.pointer = handleMapEvent.called;
+      });
+      mapCollection.add(map);
+      expect(observed).to.deep.equal({
+        target,
+        layerCollection: mapCollection.layerCollection,
+        pointer: true,
+      });
+    });
+
+    it('should no longer pass pointer events of a removed map', () => {
+      const handleMapEvent = sandbox.stub(
+        mapCollection.eventHandler,
+        'handleMapEvent',
+      );
+      mapCollection.add(map);
+      expect(mapCollection.remove(map)).to.be.true;
+      raisePointerEvent();
+      expect(handleMapEvent).to.not.have.been.called;
+    });
+
+    it('should not tear down a member, if another map with its name is removed', () => {
+      mapCollection.add(map);
+      const stale = new OpenlayersMap({ name: 'map' });
+      expect(mapCollection.remove(stale)).to.be.false;
+      expect(map.target).to.equal(target);
+      expect(map.layerCollection).to.equal(mapCollection.layerCollection);
+      stale.destroy();
+    });
+
+    it('should tear down each map on clear, as removing it does', async () => {
+      const handleMapEvent = sandbox.stub(
+        mapCollection.eventHandler,
+        'handleMapEvent',
+      );
+      mapCollection.add(map);
+      await mapCollection.setActiveMap('map');
+      let targetInListener: HTMLElement | null | undefined;
+      mapCollection.removed.addEventListener((m) => {
+        targetInListener = m.target;
+      });
+      mapCollection.clear();
+      expect(targetInListener).to.be.null;
+      expect(mapCollection.activeMap).to.be.null;
+      expect(map.layerCollection).to.not.equal(mapCollection.layerCollection);
+      raisePointerEvent();
+      expect(handleMapEvent).to.not.have.been.called;
+    });
+
+    it('should detach the active map, even if its deactivation throws', async () => {
+      const logError = sandbox.stub(getLogger('Collection'), 'error');
+      mapCollection.add(map);
+      await mapCollection.setActiveMap('map');
+      map.stateChanged.addEventListener(() => {
+        throw new Error('listener');
+      });
+      expect(mapCollection.remove(map)).to.be.true;
+      expect(mapCollection.has(map)).to.be.false;
+      expect(mapCollection.activeMap).to.be.null;
+      expect(map.target).to.be.null;
+      expect(map.layerCollection).to.not.equal(mapCollection.layerCollection);
+      expect(logError).to.have.been.calledOnce;
+    });
+
+    function makeOverrideMapCollection(): OverrideCollection<
+      VcsMap,
+      MapCollection,
+      VcsMapOptions
+    > {
+      return makeOverrideCollection<VcsMap, MapCollection, VcsMapOptions>(
+        mapCollection,
+        {
+          getDynamicModuleId: () => 'dynamicModuleId',
+          deserializeItem: (options) => new OpenlayersMap(options),
+          ctor: VcsMap,
+        },
+      );
+    }
+
+    function observeSetup(): Record<string, unknown> {
+      const observed: Record<string, unknown> = {};
+      mapCollection.added.addEventListener((m) => {
+        observed.target = m.target;
+        observed.layerCollection = m.layerCollection;
+        observed.owner = m[moduleIdSymbol];
+      });
+      return observed;
+    }
+
+    it('should have set up the replacement of replaceConfig and torn down the source', () => {
+      const overrideCollection = makeOverrideMapCollection();
+      map[moduleIdSymbol] = 'dynamicModuleId';
+      overrideCollection.add(map);
+      const observed = observeSetup();
+      const replacement = overrideCollection.replaceConfig(map, map.toJSON());
+      expect(observed).to.deep.equal({
+        target,
+        layerCollection: overrideCollection.layerCollection,
+        owner: 'dynamicModuleId',
+      });
+      expect(overrideCollection.getByKey('map')).to.equal(replacement);
+      expect(map.isDestroyed).to.be.true;
+    });
+
+    it('should have set up the replacement of renameItem and torn down the source', () => {
+      const overrideCollection = makeOverrideMapCollection();
+      map[moduleIdSymbol] = 'dynamicModuleId';
+      overrideCollection.add(map);
+      const observed = observeSetup();
+      const renamed = overrideCollection.renameItem(map, 'renamed');
+      expect(observed).to.deep.equal({
+        target,
+        layerCollection: overrideCollection.layerCollection,
+        owner: 'dynamicModuleId',
+      });
+      expect(overrideCollection.getByKey('renamed')).to.equal(renamed);
+      expect(overrideCollection.hasKey('map')).to.be.false;
+      expect(map.isDestroyed).to.be.true;
+    });
+
+    it('should tear down a map replaced by override', async () => {
+      const overrideCollection = makeOverrideCollection<
+        VcsMap,
+        MapCollection,
+        VcsMapOptions
+      >(mapCollection, {
+        getDynamicModuleId: () => 'dynamicModuleId',
+        ctor: VcsMap,
+      });
+      const handleMapEvent = sandbox.stub(
+        overrideCollection.eventHandler,
+        'handleMapEvent',
+      );
+      map[moduleIdSymbol] = 'otherModule';
+      overrideCollection.add(map);
+      await overrideCollection.setActiveMap('map');
+      const overrideMap = new OpenlayersMap({ name: 'map' });
+      overrideCollection.override(overrideMap);
+      expect(map.target).to.be.null;
+      raisePointerEvent();
+      expect(handleMapEvent).to.not.have.been.called;
+      expect(overrideMap.target).to.equal(target);
+      overrideMap.destroy();
     });
   });
 });

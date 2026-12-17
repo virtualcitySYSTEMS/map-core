@@ -218,6 +218,13 @@ class VcsMap<
   }
 
   /**
+   * Whether the map could not be initialized, typically a CesiumMap without WebGL. It cannot be activated.
+   */
+  get failed(): boolean {
+    return this._state === MapState.FAILED;
+  }
+
+  /**
    * The currently set HTML element in which to render the map
    */
   get target(): HTMLElement | null {
@@ -428,9 +435,7 @@ class VcsMap<
       } else {
         const vectorCluster = (item as OLLayer)[vectorClusterGroupName];
         if (vectorCluster) {
-          return this.layerCollection.vectorClusterGroups.hasKey(
-            vectorCluster,
-          ) as boolean;
+          return this.layerCollection.vectorClusterGroups.hasKey(vectorCluster);
         }
       }
     }
@@ -439,7 +444,7 @@ class VcsMap<
       this.getLogger().warning('item is missing vcsLayerName symbol');
       return false;
     }
-    return this.layerCollection.hasKey(layerName) as boolean;
+    return this.layerCollection.hasKey(layerName);
   }
 
   /**
@@ -523,13 +528,26 @@ class VcsMap<
   /**
    * activates the map, if necessary initializes the map.
    * Once the promise resolves, the map can still be inactive, if deactivate was called while the map was activating.
+   * Rejects, if the map cannot be initialized. The map is failed from then on and cannot be activated anymore.
    */
   async activate(): Promise<void> {
+    if (this._state === MapState.FAILED) {
+      throw new Error(`Map ${this.name} failed to initialize`);
+    }
     if (this._state === MapState.INACTIVE) {
       this._state = MapState.LOADING;
       this.stateChanged.raiseEvent(MapState.LOADING);
+      // A loading listener may already have removed and deactivated this map.
+      if (this._state !== MapState.LOADING) {
+        return;
+      }
       this.mapElement.style.display = '';
-      await this.initialize();
+      try {
+        await this.initialize();
+      } catch (error) {
+        this.setFailed();
+        throw error;
+      }
       if (this._state !== MapState.LOADING) {
         return;
       }
@@ -548,10 +566,22 @@ class VcsMap<
   }
 
   /**
+   * Marks the map as failed, because it could not be initialized. Deactivates the map, if it is active or loading.
+   * For callers, which initialize the map themselves: activate does this, if initializing the map fails.
+   */
+  setFailed(): void {
+    if (this._state !== MapState.FAILED) {
+      this.deactivate();
+      this._state = MapState.FAILED;
+      this.stateChanged.raiseEvent(this._state);
+    }
+  }
+
+  /**
    * deactivates the map
    */
   deactivate(): void {
-    if (this._state !== MapState.INACTIVE) {
+    if (this._state === MapState.ACTIVE || this._state === MapState.LOADING) {
       this.mapElement.style.display = 'none';
       this._state = MapState.INACTIVE;
       [...this.layerCollection].forEach((layer) => {

@@ -1,10 +1,14 @@
 import { expect } from 'chai';
+import sinon from 'sinon';
+import { getLogger } from '@vcsuite/logger';
 import {
   type AbstractAttributeProviderOptions,
   CompositeFeatureProvider,
   CsvAttributeProvider,
   type CsvAttributeProviderOptions,
+  Collection,
   deserializeLayer,
+  destroyCollection,
   type Layer,
   StaticGeoJSONTileProvider,
   type StaticGeoJSONTileProviderOptions,
@@ -163,6 +167,45 @@ describe('vcsModuleHelpers', () => {
       expect(layer).to.be.instanceOf(VectorTileLayer);
       expect((layer as VectorTileLayer).attributeProvider).to.be.instanceOf(
         TestAttributeProvider,
+      );
+    });
+  });
+
+  describe('destroying a collection', () => {
+    it('should destroy the remaining items and the collection, if an item throws', () => {
+      const error = new Error('item');
+      const first = { name: 'first', destroy: sinon.spy() };
+      const throwing = {
+        name: 'throwing',
+        destroy: sinon.stub().throws(error),
+      };
+      const destroyed = {
+        name: 'destroyed',
+        isDestroyed: true,
+        destroy: sinon.spy(),
+      };
+      const last = { name: 'last', destroy: sinon.spy() };
+      const collection = Collection.from<{
+        name: string;
+        destroy: () => void;
+        isDestroyed?: boolean;
+      }>([first, throwing, destroyed, last]);
+      const destroyCollectionSpy = sinon.spy(collection, 'destroy');
+      const logError = sinon.stub(getLogger('init'), 'error');
+      destroyCollection(collection);
+      logError.restore();
+
+      expect(logError).to.have.been.calledOnceWithExactly(
+        sinon.match.string,
+        error,
+      );
+      expect(destroyed.destroy).to.not.have.been.called;
+      expect(destroyCollectionSpy).to.have.been.calledOnce;
+      sinon.assert.callOrder(
+        first.destroy,
+        throwing.destroy,
+        last.destroy,
+        destroyCollectionSpy,
       );
     });
   });

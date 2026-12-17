@@ -88,7 +88,8 @@ describe('Module', () => {
       const { config } = module;
       expect(config.layers).to.have.lengthOf(2);
       expect(!!config.layers?.find((l) => l.name === 'fooBar')).to.be.true;
-      expect(config.viewpoints).to.have.lengthOf(1);
+      // the viewpoint without a position cannot be deserialized; its config is kept
+      expect(config.viewpoints).to.have.lengthOf(2);
       expect(config.maps).to.have.lengthOf(2);
       app.resetDynamicModule();
     });

@@ -27,7 +27,6 @@ export type VcsModuleConfig = {
   startingObliqueCollectionName?: string | null;
   projection?: ProjectionOptions | null;
   obliqueCollections?: ObliqueCollectionOptions[];
-  categories?: { name: string; items: object[] }[];
   hiddenObjects?: HiddenObject[];
   clippingPolygons?: ClippingPolygonObjectOptions[];
   flights?: FlightInstanceOptions[];

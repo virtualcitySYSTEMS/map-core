@@ -37,11 +37,6 @@ describe('IndexedCollection', () => {
         });
       });
 
-      it('should create a collection from an Array of atomics (if non-unique)', () => {
-        collection = IndexedCollection.from([1, 2, 3], false);
-        expect(collection.size).to.equal(3);
-      });
-
       it('should create a collection from a set', () => {
         const set = new Set();
         set.add({ name: 1 });
@@ -86,15 +81,6 @@ describe('IndexedCollection', () => {
         expect(collection.size).to.equal(3);
         expect(collection.uniqueKey).to.equal(id);
       });
-
-      it('should allow the ignoring of a unique key', () => {
-        collection = IndexedCollection.from(
-          [{ name: 1 }, { name: 2 }, 3, { name: 2 }],
-          false,
-        );
-        expect(collection.size).to.equal(4);
-        expect(collection.uniqueKey).to.be.undefined;
-      });
     });
   });
 
@@ -119,6 +105,16 @@ describe('IndexedCollection', () => {
     it('should retrieve the index of an item', () => {
       const index = collection.indexOf(array[1]);
       expect(index).to.equal(1);
+    });
+
+    it('should return undefined for a missing index', () => {
+      expect(collection.get(5)).to.be.undefined;
+      expect(collection.get(-1)).to.be.undefined;
+    });
+
+    it('should return the index of a key, or -1 for a missing key', () => {
+      expect(collection.indexOfKey(2)).to.equal(1);
+      expect(collection.indexOfKey(3)).to.equal(-1);
     });
   });
 
@@ -175,23 +171,60 @@ describe('IndexedCollection', () => {
         const index = collection.add(null);
         expect(index).to.be.null;
       });
+
+      it('should add to the end of the collection, if the index is null or undefined', () => {
+        expect(collection.add(item3, null)).to.equal(2);
+        collection.remove(item3);
+        expect(collection.add(item3, undefined)).to.equal(2);
+      });
+
+      it('should add at the end of the collection, if the index equals its size', () => {
+        expect(collection.add(item3, 2)).to.equal(2);
+      });
+
+      it('should throw for a fractional or non-finite index and not add the item', () => {
+        [1.5, NaN, Infinity, -Infinity].forEach((index) => {
+          expect(() => collection.add(item3, index), String(index)).to.throw(
+            RangeError,
+          );
+        });
+        expect(collection.has(item3)).to.be.false;
+      });
+
+      it('should return the same index an added listener observes', () => {
+        let position;
+        collection.added.addEventListener((item) => {
+          position = collection.indexOf(item);
+        });
+        expect(collection.add(item3, 1)).to.equal(1);
+        expect(position).to.equal(1);
+      });
     });
   });
 
   describe('removing', () => {
-    it('should set the previous index symbol on a removed item', () => {
+    it('should return whether the item was removed', () => {
       const item = { name: 'bar' };
-      const collection = IndexedCollection.from([
-        { name: 'foo' },
-        item,
-        { name: 'baz' },
-      ]);
-      const currentIndex = collection.indexOf(item);
-      collection.remove(item);
-      expect(item).to.have.property(
-        collection.previousIndexSymbol,
-        currentIndex,
-      );
+      const collection = IndexedCollection.from([{ name: 'foo' }, item]);
+      expect(collection.remove(item)).to.be.true;
+      expect(collection.remove(item)).to.be.false;
+      collection.destroy();
+    });
+
+    it('should not write to the removed item', () => {
+      const item = Object.freeze({ name: 'bar' });
+      const collection = IndexedCollection.from([{ name: 'foo' }, item]);
+      expect(collection.remove(item)).to.be.true;
+      expect(Object.getOwnPropertySymbols(item)).to.be.empty;
+      collection.destroy();
+    });
+
+    it('should not remove another item with the same key', () => {
+      const item = { name: 'bar' };
+      const collection = IndexedCollection.from([item]);
+      expect(collection.remove({ name: 'bar' })).to.be.false;
+      expect(collection.indexOf(item)).to.equal(0);
+      collection.destroy();
     });
   });
 
@@ -289,6 +322,33 @@ describe('IndexedCollection', () => {
         { name: 4 },
         { name: 0 },
       ]);
+    });
+
+    it('should throw for a fractional or non-finite target index', () => {
+      const moved = sinon.spy();
+      collection.moved.addEventListener(moved);
+      [1.5, NaN, Infinity].forEach((index) => {
+        expect(
+          () => collection.moveTo(array[0], index),
+          String(index),
+        ).to.throw(RangeError);
+      });
+      expect(collection.indexOf(array[0])).to.equal(0);
+      expect(moved).to.not.have.been.called;
+    });
+
+    it('should throw for NaN steps', () => {
+      const moved = sinon.spy();
+      collection.moved.addEventListener(moved);
+      expect(() => collection.raise(array[2], NaN)).to.throw(RangeError);
+      expect(() => collection.lower(array[2], NaN)).to.throw(RangeError);
+      expect([...collection]).to.eql(array);
+      expect(moved).to.not.have.been.called;
+    });
+
+    it('should move an item to the end or the start by infinite steps', () => {
+      expect(collection.raise(array[2], Infinity)).to.equal(array.length - 1);
+      expect(collection.lower(array[2], Infinity)).to.equal(0);
     });
 
     it('should clip negative target indices to zero', () => {

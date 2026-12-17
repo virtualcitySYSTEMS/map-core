@@ -194,7 +194,8 @@ class ObliqueMap extends BaseOLMap {
           this.switchThreshold = this._switchThreshold;
           this.switchEnabled = this._switchEnabled;
           let collectionToLoad = this._loadingCollection;
-          if (!collectionToLoad) {
+          // a collection set before the map was initialized may have been destroyed meanwhile, e.g. by removing its module
+          if (!collectionToLoad || collectionToLoad.isDestroyed) {
             collectionToLoad = defaultCollection;
           }
           if (collectionToLoad) {
@@ -223,6 +224,14 @@ class ObliqueMap extends BaseOLMap {
 
   get collection(): ObliqueCollection | null {
     return this._obliqueProvider?.collection ?? null;
+  }
+
+  /**
+   * The collection last set on the map: the one it is loading, or, if it is not loading one, the collection shown.
+   * Unlike collection, this includes a collection set on a map, which has not been activated yet.
+   */
+  get currentOrPendingCollection(): ObliqueCollection | null {
+    return this._loadingCollection ?? this.collection;
   }
 
   get imageChanged(): VcsEvent<ObliqueImage> | null {
@@ -293,7 +302,7 @@ class ObliqueMap extends BaseOLMap {
     }
 
     this._loadingCollection = obliqueCollection;
-    if (!this.initializedPromise) {
+    if (this.failed || !this.initializedPromise) {
       return;
     }
 
@@ -305,43 +314,81 @@ class ObliqueMap extends BaseOLMap {
     await this._setCollection(obliqueCollection, viewpoint);
   }
 
-  /**
-   * Sets a new oblique collection
-   */
+  /** A pending switch suppresses the shown collection's destruction fallback. Restore it if the switch fails. */
+  private _restoreShownCollection(
+    candidate: ObliqueCollection,
+  ): Promise<void> | undefined {
+    if (this._loadingCollection !== candidate) {
+      return undefined;
+    }
+    const shown = this.collection;
+    this._loadingCollection = shown;
+    if ((!shown || shown.isDestroyed) && candidate !== defaultCollection) {
+      return this._setCollection(defaultCollection);
+    }
+    return undefined;
+  }
+
   private async _setCollection(
     obliqueCollection: ObliqueCollection,
     viewpoint?: Viewpoint,
   ): Promise<void> {
     this._loadingCollection = obliqueCollection;
-    await obliqueCollection.load();
-    const vp = viewpoint || (await this.getViewpoint());
+    let vp: Viewpoint | null;
+    let canShow = true;
+    try {
+      await obliqueCollection.load();
+      if (this._loadingCollection !== obliqueCollection) {
+        return;
+      }
+      vp = viewpoint ?? (await this.getViewpoint());
+      if (
+        viewpoint &&
+        this.maintainViewpointOnCollectionChange &&
+        this.collection &&
+        !obliqueCollection.isDestroyed
+      ) {
+        canShow = await obliqueCollection.hasImageAtCoordinate(
+          getMercatorViewpointCenter(viewpoint),
+          getViewDirectionFromViewpoint(viewpoint),
+        );
+      }
+    } catch (error) {
+      await this._restoreShownCollection(obliqueCollection)?.catch(
+        (fallbackError: unknown) => {
+          this.getLogger().error(
+            'Failed to restore the default collection',
+            fallbackError,
+          );
+        },
+      );
+      throw error;
+    }
+
+    if (!canShow) {
+      // Start the fallback first so a failure listener can supersede it with another selection.
+      const fallback = this._restoreShownCollection(obliqueCollection);
+      this.failedToSetCollection.raiseEvent(obliqueCollection);
+      await fallback;
+      return;
+    }
     if (this._loadingCollection !== obliqueCollection) {
       return;
     }
-
-    if (
-      viewpoint &&
-      this.maintainViewpointOnCollectionChange &&
-      this.collection
-    ) {
-      const viewDirection = getViewDirectionFromViewpoint(viewpoint);
-      const mercatorCoordinates = getMercatorViewpointCenter(viewpoint);
-      const canShow = await obliqueCollection.hasImageAtCoordinate(
-        mercatorCoordinates,
-        viewDirection,
-      );
-      if (!canShow) {
-        this.failedToSetCollection.raiseEvent(obliqueCollection);
-        return;
-      }
+    if (obliqueCollection.isDestroyed) {
+      await this._restoreShownCollection(obliqueCollection);
+      return;
     }
 
     this._obliqueProvider?.setCollection(obliqueCollection);
     this._activeCollectionDestroyedListener();
     this._activeCollectionDestroyedListener =
       obliqueCollection.destroyed.addEventListener(() => {
-        // eslint-disable-next-line no-void
-        void this._setCollection(defaultCollection);
+        // not if another collection is set meanwhile, for example the replacement of the destroyed one
+        if (this._loadingCollection === obliqueCollection) {
+          // eslint-disable-next-line no-void
+          void this._setCollection(defaultCollection);
+        }
       });
 
     this.collectionChanged.raiseEvent(obliqueCollection);
@@ -357,7 +404,11 @@ class ObliqueMap extends BaseOLMap {
     imageName: string,
     optCenter?: Coordinate,
   ): Promise<void> {
-    if (this.movementApiCallsDisabled || !this.initializedPromise) {
+    if (
+      this.movementApiCallsDisabled ||
+      this.failed ||
+      !this.initializedPromise
+    ) {
       return;
     }
     await this.initializedPromise;

@@ -31,29 +31,6 @@ class ClippingPolygonObjectCollection extends Collection<ClippingPolygonObject> 
     this._app = app;
 
     this._listener = [
-      this.added.addEventListener((item) => {
-        this._itemListener.set(item.name, this._setItemListener(item));
-        if (item.activeOnStartup) {
-          item.activate();
-        }
-      }),
-      this.removed.addEventListener((item) => {
-        if (item.active) {
-          const maps = this._getActiveCesiumMaps();
-          maps.forEach((map) => {
-            removeClippingPolygonFromMap(
-              map,
-              item.clippingPolygon,
-              item.terrain,
-              item.layerNames,
-            );
-          });
-        }
-        if (this._itemListener.has(item.name)) {
-          this._itemListener.get(item.name)?.();
-          this._itemListener.delete(item.name);
-        }
-      }),
       this._app.maps.added.addEventListener((map) => {
         if (map instanceof CesiumMap) {
           this._mapListener.set(map.name, this._setMapListener(map));
@@ -92,6 +69,44 @@ class ClippingPolygonObjectCollection extends Collection<ClippingPolygonObject> 
         }
       }),
     ];
+  }
+
+  /**
+   * Connects the item to the maps: listens to it and adds it to the active maps, if it is active. Does not change its
+   * state: VcsApp activates the items of a module, which are active on startup, once the module is loaded. Runs again
+   * for an item, which is put back after its replacement failed.
+   */
+  protected _setupItem(item: ClippingPolygonObject): void {
+    this._itemListener.set(item.name, this._setItemListener(item));
+    if (item.active) {
+      this._getActiveCesiumMaps().forEach((map) => {
+        addClippingPolygonObjectToMap(
+          map,
+          item.clippingPolygon,
+          item.terrain,
+          item.layerNames,
+        );
+      });
+    }
+  }
+
+  /**
+   * Removes the item from the maps and drops its listeners. Also runs if the item is replaced or cleared.
+   */
+  protected _teardownItem(item: ClippingPolygonObject): void {
+    if (item.active) {
+      const maps = this._getActiveCesiumMaps();
+      maps.forEach((map) => {
+        removeClippingPolygonFromMap(
+          map,
+          item.clippingPolygon,
+          item.terrain,
+          item.layerNames,
+        );
+      });
+    }
+    this._itemListener.get(item.name)?.();
+    this._itemListener.delete(item.name);
   }
 
   private _getActiveCesiumMaps(): CesiumMap[] {

@@ -62,7 +62,10 @@ class FeatureLayer<
 
   private _style: StyleItem;
 
-  protected _defaultStyle: StyleItem;
+  /**
+   * The style clearStyle resets to. The style the layer had at construction, unless set.
+   */
+  defaultStyle: StyleItem;
 
   /**
    * An event, called when the style of the layer changes. Is passed the new style item as its value.
@@ -89,17 +92,10 @@ class FeatureLayer<
     super({ ...defaultOptions, ...options });
 
     this._style = this.getStyleOrDefaultStyle(options.style);
-    this._defaultStyle = this._style;
+    this.defaultStyle = this._style;
 
     this.featureVisibility =
       options.featureVisibility || new FeatureVisibility();
-  }
-
-  /**
-   * The style the layer had at construction
-   */
-  get defaultStyle(): StyleItem {
-    return this._defaultStyle;
   }
 
   /**

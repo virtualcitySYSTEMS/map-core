@@ -5,7 +5,6 @@ import OverrideClassRegistry from './overrideClassRegistry.js';
 import type Layer from './layer/layer.js';
 import type VcsMap from './map/vcsMap.js';
 import type StyleItem from './style/styleItem.js';
-import type Category from './category/category.js';
 import type AbstractFeatureProvider from './featureProvider/abstractFeatureProvider.js';
 import type AbstractAttributeProvider from './featureProvider/abstractAttributeProvider.js';
 import type TileProvider from './layer/tileProvider/tileProvider.js';
@@ -114,10 +113,6 @@ export const featureProviderClassRegistry =
 export const mapClassRegistry = new ClassRegistry<typeof VcsMap>();
 
 export const styleClassRegistry = new ClassRegistry<typeof StyleItem>();
-
-export const categoryClassRegistry = new ClassRegistry<
-  typeof Category<any, any>
->();
 
 /**
  * Returns an object based on a class registry or override class registry and a typed options object. as opposed to ClassRegistry.createFromTypedOptions, this function never throws.

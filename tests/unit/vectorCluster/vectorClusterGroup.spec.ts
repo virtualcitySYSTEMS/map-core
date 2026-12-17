@@ -199,6 +199,98 @@ describe('VectorClusterGroup', () => {
     });
   });
 
+  describe('releasing the sources of its layers', () => {
+    let vectorCluster: VectorClusterGroup;
+    let vectorLayer: VectorLayer;
+    /** the listeners on the source of the layer, before the group was added to it */
+    let listenersBefore: Record<string, number>;
+
+    function getSourceListenerCounts(): Record<string, number> {
+      const source = vectorLayer.getSource();
+      return Object.fromEntries(
+        ['addfeature', 'removefeature', 'change'].map((type) => [
+          type,
+          source.getListeners(type)?.length ?? 0,
+        ]),
+      );
+    }
+
+    beforeEach(() => {
+      vectorLayer = new VectorLayer({});
+      vectorLayer.addFeatures([createPointFeature()]);
+      vectorCluster = new VectorClusterGroup({});
+      listenersBefore = getSourceListenerCounts();
+    });
+
+    afterEach(() => {
+      if (!vectorCluster.isDestroyed) {
+        vectorCluster.destroy();
+      }
+      vectorLayer.destroy();
+    });
+
+    describe('if the group is destroyed, while the layer is active', () => {
+      beforeEach(async () => {
+        vectorCluster.addLayer(vectorLayer);
+        await vectorLayer.activate();
+        expect(vectorCluster.getFeatures()).to.have.lengthOf(1);
+        vectorCluster.destroy();
+      });
+
+      it('should remove its listeners from the source of the layer', () => {
+        expect(getSourceListenerCounts()).to.deep.equal(listenersBefore);
+      });
+
+      it('should no longer add features of the layer', () => {
+        const newFeature = createPointFeature();
+        vectorLayer.addFeatures([newFeature]);
+        expect(vectorCluster.getFeatures()).to.not.include(newFeature);
+      });
+
+      it('should drop the features of the layer', () => {
+        expect(vectorCluster.getFeatures()).to.be.empty;
+      });
+    });
+
+    describe('if the group is destroyed, while the source of the active layer is not ready yet', () => {
+      beforeEach(async () => {
+        vectorLayer.getSource().setState('loading');
+        vectorCluster.addLayer(vectorLayer);
+        await vectorLayer.activate();
+        expect(vectorCluster.getFeatures()).to.be.empty;
+        vectorCluster.destroy();
+        vectorLayer.getSource().setState('ready');
+      });
+
+      it('should not listen to the source, once it is ready', () => {
+        expect(getSourceListenerCounts()).to.deep.equal(listenersBefore);
+      });
+
+      it('should not add the features of the layer, once its source is ready', () => {
+        expect(vectorCluster.getFeatures()).to.be.empty;
+      });
+    });
+
+    describe('if the layer is removed, while its source is not ready yet', () => {
+      beforeEach(async () => {
+        vectorLayer.getSource().setState('loading');
+        vectorCluster.addLayer(vectorLayer);
+        await vectorLayer.activate();
+        expect(vectorCluster.getFeatures()).to.be.empty;
+        vectorCluster.removeLayer(vectorLayer);
+        vectorLayer.getSource().setState('ready');
+      });
+
+      it('should not listen to the source, once it is ready', () => {
+        expect(getSourceListenerCounts()).to.deep.equal(listenersBefore);
+      });
+
+      it('should not add the features of the layer, once its source is ready', () => {
+        expect(vectorCluster.getFeatures()).to.be.empty;
+      });
+    });
+  });
+
   describe('map handling', () => {
     let map: OpenlayersMap;
     let vectorClusterGroup: VectorClusterGroup;
@@ -283,6 +375,16 @@ describe('VectorClusterGroup', () => {
       it('should destroy the implementations', () => {
         vectorClusterGroup.removedFromMap(map);
         expect(impl.isDestroyed).to.be.true;
+      });
+    });
+
+    describe('destroying the group', () => {
+      it('should destroy and remove the implementations', async () => {
+        const impl = vectorClusterGroup.getImplementationForMap(map)!;
+        await vectorClusterGroup.mapActivated(map);
+        vectorClusterGroup.destroy();
+        expect(impl.isDestroyed).to.be.true;
+        expect(vectorClusterGroup.getImplementations()).to.be.empty;
       });
     });
 

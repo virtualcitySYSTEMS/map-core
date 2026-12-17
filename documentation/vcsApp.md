@@ -1,20 +1,24 @@
 # VcsApp
 
-The [VcsApp](../src/vcsApp.ts) is the main class of a VC Map application.
-One or multiple instances of a VcsApp can (co)exist and be embedded in a Website.
-
-The VcsApp implements the module concept, which allows to build modular applications.
-It has the capability to serialize and deserialize its modules.
+A [VcsApp](../src/vcsApp.ts) manages maps and content for one application. A page can host several independent apps.
+Load, edit and save content by [module](./vcsModule.md).
 
 ## Collections
 
-An VcsApp consists of the following [collections](../src/util/collection.ts) containing deserialized items defining the VcsApp's content:
+The following properties are [override collections](./collections.md#module-ownership). Each exposes the live items across all loaded modules.
 
-- modules
-- [maps](./maps.md)
-- [layers](./layers.md)
-- obliqueCollections
-- [styles](./style.md)
-- viewpoints
-- categories
-- hiddenObjects
+| App property            | Content                                            |
+| ----------------------- | -------------------------------------------------- |
+| `maps`                  | [Maps](./maps.md) and the current map selection    |
+| `layers`                | [Layers](./layers.md) in rendering order           |
+| `vectorClusterGroups`   | [Groups of vector layers](./vectorClusterGroup.md) |
+| `obliqueCollections`    | Oblique imagery                                    |
+| `styles`                | Named [styles](./style.md)                         |
+| `viewpoints`, `flights` | Camera positions and flights                       |
+| `clippingPolygons`      | [Clipping polygons](./clipping.md)                 |
+| `hiddenObject`          | Objects hidden by ID, saved as `hiddenObjects`     |
+
+`app.modules` returns an array snapshot in load order. Use `addModule` and `removeModule` to change it.
+
+Call `app.destroy()` when the application closes. It releases the app's resources and rejects queued module operations.
+Save changes before destroying the app.

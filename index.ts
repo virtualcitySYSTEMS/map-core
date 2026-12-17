@@ -18,9 +18,6 @@ import './src/cesium/clippingPolygonCollection.js';
 export type { VcsCameraPrimitiveOptions } from './src/cesium/cesiumVcsCameraPrimitive.js';
 export { default as VcsCameraPrimitive } from './src/cesium/cesiumVcsCameraPrimitive.js';
 
-export type { CategoryOptions } from './src/category/category.js';
-export { default as Category } from './src/category/category.js';
-export { default as CategoryCollection } from './src/category/categoryCollection.js';
 export type {
   TypedConstructorOptions,
   CtorType as Ctor,
@@ -31,7 +28,6 @@ export {
   featureProviderClassRegistry,
   mapClassRegistry,
   styleClassRegistry,
-  categoryClassRegistry,
   getObjectFromClassRegistry,
   default as ClassRegistry,
 } from './src/classRegistry.js';
@@ -868,8 +864,18 @@ export type {
   OverrideCollection,
   OverrideCollectionInterface,
   OverrideCollectionItem,
+  OverrideCollectionOptions,
+  KeyConflict,
+  ShadowedItem,
   ReplacedEvent,
+  RenamedEvent,
 } from './src/util/overrideCollection.js';
+export type {
+  KeptConfig,
+  KeptConfigs,
+  KeptConfigReason,
+  ApplyConfigResult,
+} from './src/util/keptConfigs.js';
 export {
   isOverrideCollection,
   default as makeOverrideCollection,

@@ -39,14 +39,14 @@ describe('getSplineAndTimesForInstance', () => {
 
   it('should set the last viewpoints duration larger 0, if it is looped', () => {
     flight.loop = true;
-    flight.anchors.get(flight.anchors.size - 1).duration = 0;
+    flight.anchors.get(flight.anchors.size - 1)!.duration = 0;
     const { times } = getSplineAndTimesForInstance(flight);
     expect(times.at(-1)).to.be.gt(times.at(-2)!);
   });
 
   it('should set the viewpoints duration to 1, if two viewpoints following each other are identical', () => {
     const flight2 = getDummyFlight(2);
-    flight2.anchors.add(flight2.anchors.get(0), 0);
+    flight2.anchors.add(flight2.anchors.get(0)!, 0);
     getSplineAndTimesForInstance(flight2);
     expect(flight2.anchors.get(0)).to.have.property('duration', 1);
     flight2.destroy();
@@ -54,7 +54,7 @@ describe('getSplineAndTimesForInstance', () => {
 
   it('should set the last viewpoints duration to 1, if two viewpoints following each other are identical and are looped', () => {
     const flight2 = getDummyFlight(2);
-    flight2.anchors.add(flight2.anchors.get(0), 0);
+    flight2.anchors.add(flight2.anchors.get(0)!, 0);
     flight2.loop = true;
     getSplineAndTimesForInstance(flight2);
     expect(flight2.anchors.get(1)).to.have.property('duration', 1);

@@ -61,9 +61,7 @@ async function ensureInDataSourceCollection(
   if (dataSource[vectorClusterGroupName]) {
     targetIndex = layerCollection.size;
   } else {
-    targetIndex = layerCollection.indexOfKey(
-      dataSource[vcsLayerName],
-    ) as number;
+    targetIndex = layerCollection.indexOfKey(dataSource[vcsLayerName]);
   }
 
   if (targetIndex > -1) {
@@ -76,8 +74,7 @@ async function ensureInDataSourceCollection(
     for (let i = 0; i < dataSourceLength; i++) {
       const collectionItem = dataSourceCollection.get(i);
       if (
-        (layerCollection.indexOfKey(collectionItem[vcsLayerName]) as number) >
-        targetIndex
+        layerCollection.indexOfKey(collectionItem[vcsLayerName]) > targetIndex
       ) {
         index = i;
         break;
@@ -908,7 +905,10 @@ class CesiumMap extends BaseCesiumMap {
       this._cameraLimiter = null;
     }
 
-    if (this._clusterDataSourceDisplay) {
+    if (
+      this._clusterDataSourceDisplay &&
+      !this._clusterDataSourceDisplay.isDestroyed()
+    ) {
       this._clusterDataSourceDisplay.destroy();
     }
 

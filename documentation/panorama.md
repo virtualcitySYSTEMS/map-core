@@ -294,32 +294,21 @@ Relations:
 
 ## [PanoramaMap](../src/map/panoramaMap.ts)
 
-This is the `VCMap` interface which allows us to treat the panorama data as a map.
-
-- Shows a current image (or a blank image, if there isn’t one) by using the [PanoramaImageView](#PanoramaImageView). (This behavior needs to be defined)
-- Can load a Viewpoint.
-- Can determine, if a viewpoint is visible (by using min / max depth)
-- Can load / unload data sets. (More than one at a time?).
-  - Maintains an index of all currently available images if more than one datasource can be loaded.
-
-Relations:
-
-- Has a [PanoramaDatasetCollection](#PanoramaDataset-Collection) attached.
-- Has a [PanoramaImageView](#PanoramaImageView) attached.
-- Keeps track of the current [PanoramaImage](#PanoramaImage).
+The panorama map displays the current [PanoramaImage](#PanoramaImage) using the [PanoramaImageView](#PanoramaImageView).
+When resolving a viewpoint, `getClosestImage` searches the shared [LayerCollection](../src/util/layerCollection.ts) for [panorama dataset layers](#PanoramaDataset) whose state is not `INACTIVE`. It selects the nearest matching image within the search distance.
 
 ## Concept: Relationship Diagram of Runtime Objects
 
 ```mermaid
 erDiagram
-    PanoramaMap ||..o| PanoramaDatasets : uses
+    PanoramaMap ||..o| LayerCollection : uses
     PanoramaMap |o..o{ PanoramaImage : displays
     PanoramaMap ||..|| PanoramaView: has
 
     PanoramaMap {}
 
-    PanoramaDatasets ||..o{ PanoramaDataset : contains
-    PanoramaDatasets {}
+    LayerCollection ||..o{ PanoramaDataset : contains
+    LayerCollection {}
 
     PanoramaDataset ||..o{ PanoramaImage: creates
     PanoramaDataset {}

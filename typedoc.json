@@ -12,7 +12,6 @@
     "Viewpoint",
     "Editor",
     "Interaction",
-    "Category",
     "Classes",
     "*"
   ],
@@ -23,8 +22,7 @@
     "Style": 3.5,
     "Viewpoint": 3,
     "Editor": 2,
-    "Interaction": 2,
-    "Category": 2
+    "Interaction": 2
   },
   "sourceLinkTemplate": "https://github.com/virtualcitySYSTEMS/map-core/tree/main/{path}#L{line}"
 }

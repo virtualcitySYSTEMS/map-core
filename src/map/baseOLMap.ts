@@ -44,7 +44,7 @@ function ensureLayerInCollection(
       clusterIndex = sortedVectorClusterGroups.indexOf(clusterGroup);
       layerIndex = layerIndex < 0 ? layerCollection.size : layerIndex;
     } else {
-      layerIndex = layerCollection.indexOfKey(olL[vcsLayerName]) as number;
+      layerIndex = layerCollection.indexOfKey(olL[vcsLayerName]);
       if (layerIndex > -1 && sortedVectorClusterGroups.length > 0) {
         const vcsLayer = layerCollection.getByKey(olL[vcsLayerName])!;
         clusterIndex = sortedVectorClusterGroups.findIndex(

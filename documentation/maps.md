@@ -18,25 +18,22 @@ For [Cesium](https://github.com/cesiumGS/cesium/) based 3D visualization the [ce
 
 ## MapCollection
 
-The [MapCollection](../src/util/mapCollection.ts) is a container for all available map types of a VcsApp.
-Maps can be added to or removed from this collection either via API or config.
-The collection has a couple of properties which are shared among its maps.
-This includes `layerCollection`, `target`, and `splitPosition`.
-Changes on common properties are applied on all maps of the collection.
-
-To currently active map is stored and can be accessed using:
+The [MapCollection](../src/util/mapCollection.ts) connects each map to the shared layer collection, target and pointer event handler before publishing `added`. Changing `splitPosition` updates the maps in the collection.
 
 ```js
+await vcsApp.maps.setActiveMap('city-3d'); // use the configured map name
 const activeMap = vcsApp.maps.activeMap;
 ```
 
-To change the active map, use the setter and provide a map name, e.g.:
+`activeMap` can be `null` before first activation or after the selected map leaves. Removing the active map deactivates it. When editing a map with [`replaceConfig`](./collections.md#module-ownership), explicitly select the replacement if needed.
 
-```js
-vcsApp.maps.setActiveMap('CesiumMap');
-```
+Use `vcsApp.maps.mapActivated` to observe activation and `vcsApp.maps.postRender` for render events from the active map.
 
-The MapCollection also provides a `postRender` Event, which abstracts the post render events of the different map types.
+### Maps which fail to initialize
+
+A map can fail to initialize, for example a `CesiumMap` in a browser without WebGL. `setActiveMap` then raises `initializeError` and activates a fallback map: the `fallbackMap` of the failed map, otherwise an `OpenlayersMap` or the first other map. With `fallbackToCurrentMap` and without a `fallbackMap`, the current map stays active. `setActiveMap` rejects if there is no map to fall back to. `activatePanoramaMap` also raises `initializeError`, but keeps the current map instead of activating a fallback map.
+
+The map stays in the collection, so saving its module does not lose it. Its state is `MapState.FAILED` and `map.failed` is `true`. This state is final: activating the map again activates the fallback map. To try again, create a new instance, for example with `replaceConfig`. Hide or disable controls of failed maps: check `map.failed` initially and listen to `map.stateChanged`.
 
 ## Map Target
 
@@ -108,18 +105,16 @@ vcsApp.maps.setTarget('myMapUUID');
 
 ### Exclusive Map Control
 
-The `exclusiveMapControl` concept allows a single feature or module to take control of map navigation interactions, such as pointer events, keyboard events, or API-driven map movement. This ensures that only the designated owner can interact with the map in specific ways, avoiding conflicts with other parts of the application.
+Use `requestExclusiveMapControls` to restrict keyboard input, pointer input or programmatic movement such as `gotoViewpoint`. The restrictions affect the active map, including calls made by the owner.
 
-#### Requesting Exclusive Map Controls
+```js
+const release = vcsApp.maps.requestExclusiveMapControls(
+  { pointerEvents: true, keyEvents: true, apiCalls: false },
+  stopPlayback,
+  'playback',
+);
+```
 
-You can request exclusive control of the map's movement or interaction by calling `requestExclusiveMapControls`. This method takes the following parameters:
-
-- **`options`**: An object specifying which controls to disable. It includes:
-  - **`pointerEvents`**: Disables pointer-based map interactions.
-  - **`keyEvents`**: Disables keyboard-based map interactions.
-  - **`apiCalls`**: Disables programmatic map movement through API calls.
-- **`removed`**: A callback function to be invoked when the exclusive map controls are forcefully removed.
-- **`id` (optional)**: A unique identifier for the owner of the exclusive controls. If not provided, a UUID will be generated.
-
-The Method returns a function to release the exclusive controls. Alternatively, if all options are provided as false, the controls will also be released.
-There is also an exclusiveMapControlsChanged event that is fired when the exclusive controls change.
+A new request replaces the previous owner and invokes its cleanup callback. Call `release()` when finished.
+Use `resetExclusiveMapControls()` to force a reset. Passing three false flags still establishes an owner.
+Listen to `exclusiveMapControlsChanged` for changes to the owner and restrictions.

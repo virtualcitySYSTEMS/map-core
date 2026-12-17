@@ -430,6 +430,7 @@ class ObliqueProvider {
    */
   destroy(): void {
     this._removeCurrentView();
+    this._currentView = undefined;
     [...this._viewCache.values()].forEach((ov) => {
       ov.destroy();
     });

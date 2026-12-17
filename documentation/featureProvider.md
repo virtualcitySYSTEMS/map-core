@@ -32,12 +32,7 @@ or do both. Composition brings with it some restrictions:
 
 ### A Note on Serialization
 
-In general, feature providers can be serialized to JSON when serializing the layer.¨
-However, to deserialize the layer (with its feature provider) from JSON, you
-must use the `deserializeLayer` helper or `app.layers.parseItems`. This is especially
-important for composite feature providers, as they need to deserialize the individual
-providers correctly, but can only fully be restored when provided _instances_. Use
-the `deserializeFeatureProvider` helper to deserialize individual feature providers.
+A layer's JSON can include feature provider configurations. To rebuild the providers, use `deserializeLayer(app, config)` or `app.layers.deserializeItem(config)` for a detached layer. For a batch, [`app.layers.parseItems(configs, moduleId)`](./collections.md#loading-and-repair) creates and installs layers synchronously. These paths resolve the child instances needed by composite providers. Use `deserializeFeatureProvider` for a single provider.
 
 ## Implementing a Feature Provider
 

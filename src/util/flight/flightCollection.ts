@@ -31,12 +31,14 @@ class FlightCollection extends Collection<FlightInstance> {
     return this._player;
   }
 
-  remove(item: FlightInstance): void {
+  /**
+   * Stops and destroys the player of a flight, which leaves the collection: also if it is replaced or cleared.
+   */
+  protected _teardownItem(item: FlightInstance): void {
     if (this._player?.flightInstanceName === item.name) {
       this._player.stop();
       this._player.destroy();
     }
-    super.remove(item);
   }
 
   /**

@@ -166,6 +166,14 @@ export function serializeLayer(
   // eslint-disable-next-line @typescript-eslint/ban-ts-comment
   // @ts-ignore
   serializedLayer.zIndex = layer[vcsApp.layers.zIndexSymbol] as number;
+  // FeatureLayer omits styles that look like the default. A registered style still needs its name
+  // when saving a module or capturing a shadow, even if an override currently looks like the default.
+  if (serializedLayer.style === undefined) {
+    const { style } = layer as Layer & { readonly style?: StyleItem };
+    if (style && vcsApp.styles.getByKey(style.name) === style) {
+      serializedLayer.style = style.name;
+    }
+  }
   if (
     (serializedLayer.style as StyleItemOptions | undefined)?.name &&
     vcsApp.styles.hasKey((serializedLayer.style as StyleItemOptions).name)
@@ -185,17 +193,31 @@ export function serializeLayer(
   return serializedLayer;
 }
 
+/**
+ * The position of a layer, which takes the key of another layer: the position of the displaced layer, if both have the
+ * same z index, otherwise null for the z index position.
+ * Pass the zIndexSymbol of the layer collection, if its layers are serialized with their local z index, as by
+ * serializeLayer: the z index of a moved layer differs from its local one, which is the one in its config.
+ */
 export function getLayerIndex(
-  current: Layer,
-  previous?: Layer,
-  currentIndex?: number,
+  incoming: Layer,
+  displaced?: Layer,
+  index?: number,
+  zIndexSymbol?: symbol,
 ): number | null | undefined {
-  if (current.zIndex !== previous?.zIndex) {
+  const localZIndex =
+    zIndexSymbol &&
+    (displaced as Partial<Record<symbol, number>> | undefined)?.[zIndexSymbol];
+  if (incoming.zIndex !== (localZIndex ?? displaced?.zIndex)) {
     return null;
   }
-  return currentIndex;
+  return index;
 }
 
+/**
+ * Destroys the items of a collection, then the collection. An error of an item is logged, so the others are still
+ * destroyed.
+ */
 export function destroyCollection(
   collection: Iterable<{ destroy?: () => void; isDestroyed?: boolean }> & {
     destroy: () => void;
@@ -203,7 +225,11 @@ export function destroyCollection(
 ): void {
   [...collection].forEach((i) => {
     if (i.destroy && !i.isDestroyed) {
-      i.destroy();
+      try {
+        i.destroy();
+      } catch (error) {
+        getLogger().error('Failed to destroy an item of a collection', error);
+      }
     }
   });
   collection.destroy();

@@ -4,12 +4,12 @@ A layer is the representation of a geographic dataset within a map environment.
 Layers can contain vector or raster data. The [@vcmap/core](../README.md) offers a variety of layer classes to visualize different types of data.
 
 All layers of a map are managed in a [LayerCollection](../src/util/layerCollection.ts), which takes care of rendering order and layer exclusivity.
-The layer collection is passed to a [Map](../src/map/vcsMap.ts) for layers available to said map. Layers within a LayerCollection must have unique names.
+The app's [maps](./maps.md) share `app.layers`, an [indexed override collection](./collections.md). Layer names must be unique among live layers. By default, insertion follows `zIndex`. An explicit position or move can change the local rendering order saved with the module.
 
 ## Layer types
 
 The abstract base [layer](../src/layer/layer.ts) class is derived from the [VcsObject](../src/vcsObject.ts) class.
-It defines standard properties of layers, like `extent`, `state`, `supportedMaps`, its source (`url`) and attributions (`copyright`).
+It defines standard properties of layers, like `extent`, `state`, `mapNames`, its source (`url`) and attributions (`copyright`).
 
 Further child classes for both vector and raster data are available.
 Since the [@vcmap/core](../README.md) is a framework supporting a 2D, 3D and oblique view, it has a concept called LayerImplementations.
@@ -52,7 +52,7 @@ The base options of a layer are defined as:
 /**
  * @typedef {VcsObjectOptions} LayerOptions
  * @property {string|undefined} name - the name of the layer, used to retrieve the layer from the framework. if not specified, a uuid is generated
- * @property {boolean} [activeOnStartup=false] -  if true the layer will be activated on initialization
+ * @property {boolean} [activeOnStartup=false] -  if true VcsApp starts activation during module startup
  * @property {boolean} [allowPicking=true] - whether to allow picking on this layer
  * @property {number|undefined} zIndex - zIndex of this layer
  * @property {ExtentOptions|undefined} extent - metadata on the data extent of the layer.

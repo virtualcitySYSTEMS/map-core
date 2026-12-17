@@ -1,4 +1,5 @@
 import { expect } from 'chai';
+import { getLogger } from '@vcsuite/logger';
 import { Entity, SplitDirection } from '@vcmap-cesium/engine';
 import sinon from 'sinon';
 import type { LayerOptions } from '../../../src/layer/layer.js';
@@ -12,6 +13,9 @@ import { getLayerIndex } from '../../../src/vcsModuleHelpers.js';
 import type { OverrideCollection } from '../../../src/util/overrideCollection.js';
 import makeOverrideCollection from '../../../src/util/overrideCollection.js';
 import GlobalHider from '../../../src/layer/globalHider.js';
+import VectorLayer from '../../../src/layer/vectorLayer.js';
+import VectorClusterGroup from '../../../src/vectorCluster/vectorClusterGroup.js';
+import { moduleIdSymbol } from '../../../src/moduleIdSymbol.js';
 
 function getLocalZIndex(layerCollection: LayerCollection, l?: Layer): number {
   if (l) {
@@ -71,6 +75,58 @@ describe('LayerCollection', () => {
   });
 
   describe('setting globalHider', () => {
+    it('transfers an active layer to a different hider exactly once', async () => {
+      const layer = new Layer({ hiddenObjectIds: ['building'] });
+      const layers = LayerCollection.from([layer]);
+      const previous = layers.globalHider;
+      await layer.activate();
+      const next = new GlobalHider();
+      layers.globalHider = next;
+      layers.globalHider = next;
+      expect(previous.hiddenObjects).to.be.empty;
+      expect(next.hiddenObjects).to.eql({ building: 1 });
+      layer.deactivate();
+      expect(next.hiddenObjects).to.be.empty;
+      layers.destroy();
+      previous.destroy();
+      layer.destroy();
+    });
+
+    it('balances shared hide counts on removal, re-addition and clear', async () => {
+      const first = new Layer({ name: 'first', hiddenObjectIds: ['building'] });
+      const second = new Layer({
+        name: 'second',
+        hiddenObjectIds: ['building'],
+      });
+      const layers = LayerCollection.from([first, second]);
+      await Promise.all([first.activate(), second.activate()]);
+      const { hiddenObjects } = layers.globalHider;
+      expect(hiddenObjects.building).to.equal(2);
+      layers.remove(first);
+      expect(hiddenObjects.building).to.equal(1);
+      layers.add(first);
+      expect(hiddenObjects.building).to.equal(2);
+      layers.clear();
+      expect(hiddenObjects).to.be.empty;
+      layers.destroy();
+      first.destroy();
+      second.destroy();
+    });
+
+    it('releases the hide count of a replaced layer', async () => {
+      const app = new VcsApp();
+      const layer = new VectorLayer({
+        name: 'old',
+        hiddenObjectIds: ['building'],
+      });
+      app.layers.add(layer);
+      await layer.activate();
+      expect(app.layers.globalHider.hiddenObjects.building).to.equal(1);
+      app.layers.replaceConfig(layer, layer.toJSON());
+      expect(app.layers.globalHider.hiddenObjects).to.be.empty;
+      app.destroy();
+    });
+
     it('should update the globalHider on all layers of the collection', () => {
       const layerCollection = LayerCollection.from([layer1]);
       const newGlobalHider = new GlobalHider();
@@ -428,24 +484,42 @@ describe('LayerCollection', () => {
       });
 
       layerCollection = makeOverrideCollection<Layer, LayerCollection>(
-        LayerCollection.from([originalLayer]),
-        () => {
-          return 'uuid';
+        new LayerCollection(),
+        {
+          getDynamicModuleId: () => {
+            return 'uuid';
+          },
+          serializeItem: (l: Layer) => l.toJSON(),
+          deserializeItem: (o: LayerOptions) => new Layer(o),
+          ctor: Layer,
+          determineShadowIndex: getLayerIndex,
         },
-        (l: Layer) => l.toJSON(),
-        (o: LayerOptions) => new Layer(o),
-        Layer,
-        getLayerIndex,
       );
+      originalLayer[moduleIdSymbol] = 'base';
+      layerCollection.add(originalLayer);
     });
 
     afterEach(() => {
       layerCollection.destroy();
-      originalLayer.destroy();
+      if (!originalLayer.isDestroyed) originalLayer.destroy();
       overrideLayer.destroy();
     });
 
     describe('on override', () => {
+      it('positions an override by z index without counting the outgoing layer', () => {
+        originalLayer.zIndex = 1;
+        const higher = new Layer({ name: 'higher', zIndex: 3 });
+        layerCollection.add(higher);
+        overrideLayer.zIndex = 2;
+        layerCollection.override(overrideLayer);
+        expect([...layerCollection]).to.have.ordered.members([
+          overrideLayer,
+          higher,
+        ]);
+        layerCollection.remove(higher);
+        higher.destroy();
+      });
+
       it('should remove originalLayer from the ExclusiveManager', () => {
         layerCollection.override(overrideLayer);
         expect(
@@ -479,6 +553,248 @@ describe('LayerCollection', () => {
       expect(layer1.locale).to.be.equal('fr');
       layerCollection.locale = 'de';
       expect(layer1.locale).to.be.equal('de');
+    });
+  });
+
+  describe('setup before the first observer', () => {
+    let layerCollection: LayerCollection;
+    let clusterGroup: VectorClusterGroup;
+    let layer: VectorLayer;
+
+    beforeEach(() => {
+      layerCollection = new LayerCollection();
+      layerCollection.locale = 'de';
+      clusterGroup = new VectorClusterGroup({ name: 'cluster' });
+      layerCollection.vectorClusterGroups.add(clusterGroup);
+      layer = new VectorLayer({
+        name: 'observed',
+        zIndex: 3,
+        exclusiveGroups: ['group'],
+        vectorClusterGroup: 'cluster',
+      });
+    });
+
+    afterEach(() => {
+      layerCollection.destroy();
+      layer.destroy();
+      clusterGroup.destroy();
+    });
+
+    it('uses the current module when retrying a failed direct addition', async () => {
+      let owner = 'first';
+      const layers = makeOverrideCollection<Layer, LayerCollection>(
+        layerCollection,
+        { getDynamicModuleId: () => owner },
+      );
+      layer.hiddenObjectIds = ['building'];
+      await layer.activate();
+      const stop = layers.globalHider.changed.addEventListener(() => {
+        stop();
+        throw new Error('setup failed');
+      });
+      expect(() => layers.add(layer)).to.throw('setup failed');
+      expect(layer[moduleIdSymbol]).to.be.undefined;
+      expect(layers.globalHider.hiddenObjects).to.be.empty;
+      owner = 'second';
+      layers.add(layer);
+      expect(layer[moduleIdSymbol]).to.equal('second');
+      expect(layers.serializeModule('first')).to.be.empty;
+      expect(layers.serializeModule('second')).to.have.length(1);
+    });
+
+    it('preserves explicit ownership when setup fails', () => {
+      const layers = makeOverrideCollection<Layer, LayerCollection>(
+        layerCollection,
+        { getDynamicModuleId: () => 'dynamic' },
+      );
+      layer[moduleIdSymbol] = 'explicit';
+      sandbox.stub(layers.exclusiveManager, 'registerLayer').throws('setup');
+      expect(() => layers.add(layer)).to.throw();
+      expect(layer[moduleIdSymbol]).to.equal('explicit');
+    });
+
+    function observeSetup(): Record<string, unknown> {
+      const addLayer = sandbox.spy(clusterGroup, 'addLayer');
+      const observed: Record<string, unknown> = {};
+      layerCollection.added.addEventListener((l) => {
+        observed.globalHider = l.globalHider;
+        observed.locale = l.locale;
+        observed.localZIndex = getLocalZIndex(layerCollection, l);
+        observed.exclusive = layerCollection.exclusiveManager.layers
+          .get('group')
+          ?.has(l);
+        observed.cluster = addLayer.calledWith(l as VectorLayer);
+      });
+      return observed;
+    }
+
+    it('should have set up the layer, when the first added listener is called', () => {
+      const observed = observeSetup();
+      layerCollection.add(layer);
+      expect(observed).to.deep.equal({
+        globalHider: layerCollection.globalHider,
+        locale: 'de',
+        localZIndex: 3,
+        exclusive: true,
+        cluster: true,
+      });
+    });
+
+    it('should set up the layer and call later listeners, if the first added listener throws', () => {
+      const logError = sandbox.stub(getLogger('VcsEvent'), 'error');
+      layerCollection.added.addEventListener(() => {
+        throw new Error('first');
+      });
+      const observed = observeSetup();
+      expect(layerCollection.add(layer)).to.equal(0);
+      expect(observed.exclusive).to.be.true;
+      expect(layer.globalHider).to.equal(layerCollection.globalHider);
+      expect(logError).to.have.been.calledOnce;
+    });
+
+    it('should have set up the replacement of replaceConfig, when the first added listener is called', () => {
+      const overrideCollection = makeOverrideCollection<Layer, LayerCollection>(
+        layerCollection,
+        {
+          getDynamicModuleId: () => 'dynamicModuleId',
+          serializeItem: (l: Layer) => l.toJSON(),
+          deserializeItem: (o: LayerOptions) => new VectorLayer(o),
+          ctor: Layer,
+          determineShadowIndex: getLayerIndex,
+        },
+      );
+      layer[moduleIdSymbol] = 'dynamicModuleId';
+      overrideCollection.add(layer);
+      const observed = observeSetup();
+      let owner: string | undefined;
+      overrideCollection.added.addEventListener((l) => {
+        owner = l[moduleIdSymbol];
+      });
+      const replacement = overrideCollection.replaceConfig(layer, {
+        ...layer.toJSON(),
+        type: VectorLayer.className,
+      });
+      expect(observed).to.deep.equal({
+        globalHider: layerCollection.globalHider,
+        locale: 'de',
+        localZIndex: 3,
+        exclusive: true,
+        cluster: true,
+      });
+      expect(owner).to.equal('dynamicModuleId');
+      expect(layerCollection.exclusiveManager.layers.get('group')!.has(layer))
+        .to.be.false;
+      expect(layer.globalHider).to.be.undefined;
+      replacement.destroy();
+    });
+
+    it('should have set up the replacement of renameItem, when the first added listener is called', () => {
+      const overrideCollection = makeOverrideCollection<Layer, LayerCollection>(
+        layerCollection,
+        {
+          getDynamicModuleId: () => 'dynamicModuleId',
+          serializeItem: (l: Layer) => ({
+            ...l.toJSON(),
+            type: VectorLayer.className,
+          }),
+          deserializeItem: (o: LayerOptions) => new VectorLayer(o),
+          ctor: Layer,
+          determineShadowIndex: getLayerIndex,
+        },
+      );
+      layer[moduleIdSymbol] = 'dynamicModuleId';
+      overrideCollection.add(layer);
+      const observed = observeSetup();
+      const renamed = overrideCollection.renameItem(layer, 'renamed');
+      expect(observed).to.deep.equal({
+        globalHider: layerCollection.globalHider,
+        locale: 'de',
+        localZIndex: 3,
+        exclusive: true,
+        cluster: true,
+      });
+      expect(layerCollection.getByKey('renamed')).to.equal(renamed);
+      expect(layerCollection.hasKey('observed')).to.be.false;
+      renamed.destroy();
+    });
+  });
+
+  describe('removing a stale layer with the name of a member', () => {
+    let layerCollection: LayerCollection;
+    let member: Layer;
+    let stale: Layer;
+
+    beforeEach(() => {
+      layerCollection = new LayerCollection();
+      member = new Layer({ name: 'same', exclusiveGroups: ['group'] });
+      stale = new Layer({ name: 'same', exclusiveGroups: ['group'] });
+      layerCollection.add(member);
+    });
+
+    afterEach(() => {
+      layerCollection.destroy();
+      member.destroy();
+      stale.destroy();
+    });
+
+    it('should not disconnect the member', async () => {
+      expect(layerCollection.remove(stale)).to.be.false;
+      const spy = getVcsEventSpy(layerCollection.stateChanged, sandbox);
+      await member.activate();
+      expect(spy).to.have.been.calledWith(member);
+      expect(member.globalHider).to.equal(layerCollection.globalHider);
+      expect(layerCollection.exclusiveManager.layers.get('group')!.has(member))
+        .to.be.true;
+    });
+  });
+
+  describe('clearing', () => {
+    let layerCollection: LayerCollection;
+    let clusterGroup: VectorClusterGroup;
+    let layer: VectorLayer;
+
+    beforeEach(() => {
+      layerCollection = new LayerCollection();
+      clusterGroup = new VectorClusterGroup({ name: 'cluster' });
+      layerCollection.vectorClusterGroups.add(clusterGroup);
+      layer = new VectorLayer({
+        name: 'cleared',
+        exclusiveGroups: ['group'],
+        vectorClusterGroup: 'cluster',
+      });
+      layerCollection.add(layer);
+    });
+
+    afterEach(() => {
+      layerCollection.destroy();
+      layer.destroy();
+      clusterGroup.destroy();
+    });
+
+    it('should tear down each layer as removing it does', async () => {
+      const removeLayer = sandbox.spy(clusterGroup, 'removeLayer');
+      let globalHiderInListener: GlobalHider | undefined;
+      layerCollection.removed.addEventListener((l) => {
+        globalHiderInListener = l.globalHider;
+      });
+      layerCollection.clear();
+      expect(globalHiderInListener).to.be.undefined;
+      expect(getLocalZIndex(layerCollection, layer)).to.be.undefined;
+      expect(removeLayer).to.have.been.calledOnceWith(layer);
+      expect(layerCollection.exclusiveManager.layers.get('group')!.has(layer))
+        .to.be.false;
+      const spy = getVcsEventSpy(layerCollection.stateChanged, sandbox);
+      await layer.activate();
+      expect(spy).to.not.have.been.called;
+    });
+
+    it('should connect a new layer after clear', () => {
+      const added = new Layer({ name: 'added' });
+      layerCollection.clear();
+      layerCollection.add(added);
+      expect([...layerCollection]).to.have.ordered.members([added]);
+      expect(added.globalHider).to.equal(layerCollection.globalHider);
+      added.destroy();
     });
   });
 });

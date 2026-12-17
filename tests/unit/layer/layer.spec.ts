@@ -147,6 +147,34 @@ describe('Layer', () => {
         expect(AL.active).to.be.false;
         expect(AL.loading).to.be.false;
       });
+
+      describe('by a listener of the loading state', () => {
+        let initialize: sinon.SinonSpy;
+        let removeListener: () => void;
+
+        beforeEach(() => {
+          initialize = sandbox.spy(AL, 'initialize');
+          removeListener = AL.stateChanged.addEventListener((state) => {
+            if (state === LayerState.LOADING) {
+              AL.deactivate();
+            }
+          });
+        });
+
+        it('should not initialize the layer', async () => {
+          await AL.activate();
+          expect(AL.active).to.be.false;
+          expect(AL.loading).to.be.false;
+          expect(initialize).to.not.have.been.called;
+        });
+
+        it('should activate the layer on the next call', async () => {
+          await AL.activate();
+          removeListener();
+          await AL.activate();
+          expect(AL.active).to.be.true;
+        });
+      });
     });
   });
 

@@ -146,7 +146,6 @@ export async function createFlightVisualization(
   const destroy = (): void => {
     layer.deactivate();
     app.layers.remove(layer);
-    layer.destroy();
 
     if (scene && scene.primitives.contains(primitives)) {
       scene.primitives.remove(primitives);
@@ -165,8 +164,9 @@ export async function createFlightVisualization(
         destroy();
       }
     }),
+    // another flight with the name replaces the instance; the instance itself may be added, for example a new flight
     app.flights.added.addEventListener((flight) => {
-      if (flight.name === instance.name) {
+      if (flight !== instance && flight.name === instance.name) {
         destroy();
       }
     }),

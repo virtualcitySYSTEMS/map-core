@@ -4,12 +4,12 @@ import Feature from 'ol/Feature.js';
 import LineString from 'ol/geom/LineString.js';
 import type {
   FlightVisualization,
-  FlightInstance,
   CesiumMap,
   VectorLayer,
 } from '../../../../index.js';
 import {
   createFlightVisualization,
+  FlightInstance,
   VcsApp,
   LayerState,
 } from '../../../../index.js';
@@ -166,10 +166,16 @@ describe('FlightVisualizer', () => {
   });
 
   describe('manipulation the flights collection', () => {
-    it('should destroy the visualization, when adding a flight with the same name to the app', () => {
+    it('should destroy the visualization, when adding another flight with the same name to the app', () => {
+      const spy = getVcsEventSpy(FV.destroyed, sinon);
+      app.flights.add(new FlightInstance({ name: flight.name }));
+      expect(spy).to.have.been.called;
+    });
+
+    it('should keep the visualization, when adding the flight itself to the app', () => {
       const spy = getVcsEventSpy(FV.destroyed, sinon);
       app.flights.add(flight);
-      expect(spy).to.have.been.called;
+      expect(spy).to.not.have.been.called;
     });
 
     it('should destroy the visualization when removing the flight', async () => {

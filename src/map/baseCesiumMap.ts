@@ -68,7 +68,7 @@ function ensureInCollection<
     : ImageryLayer,
   layerCollection: LayerCollection,
 ): void {
-  const targetIndex = layerCollection.indexOfKey(item[vcsLayerName]) as number;
+  const targetIndex = layerCollection.indexOfKey(item[vcsLayerName]);
   if (targetIndex > -1) {
     // eslint-disable-next-line @typescript-eslint/ban-ts-comment
     // @ts-ignore
@@ -85,8 +85,7 @@ function ensureInCollection<
             | VoxelPrimitive
           : ImageryLayer;
         if (
-          (layerCollection.indexOfKey(collectionItem[vcsLayerName]) as number) >
-          targetIndex
+          layerCollection.indexOfKey(collectionItem[vcsLayerName]) > targetIndex
         ) {
           index = i;
           break;

@@ -1,67 +1,35 @@
 # Style
 
-Most of this section is incomplete and shall have more content in future.
+## Named layer styles
 
-- [Using ol.style.Style on ol.Feature](#Using ol.style.Style on ol.Feature)
-- [Arrows](#arrows)
-- [Arcs](#arcs)
+In a [module](./vcsModule.md), set a layer's `style` to a registered name, for example `"style": "roads"`.
+A layer can reference a style supplied by a different module. When a style is overridden, replaced or restored under the same name, Core updates layers using the previous instance.
+If no style takes the name, for example after a removal or a rename, these layers fall back to their default style and lose the highlight style. Saving them then omits the reference.
+A rename changes the key. Update dependent references explicitly.
 
 ## Using ol.style.Style on ol.Feature
 
-To style a single `Feature`, you shall call the `.setStyle()` method with a
-`StyleLike`. There are certain exceptions: when hiding or highlighting
-features. It is required to use the layers `FeatureVisibility` or the `LayerCollection`s
-`.globalHider` to hide and highlight features.
-This ensures the features _style_ remains correct, even though the feature
-is rendered differently. The reason this works, is because he `@vcmap/core` patches
-`ol.Feature.prototype.getStyleFunction` to ensure hidden features are hidden
-and highlighted features highlighted _without_ changing the style on the feature.
+Call `setStyle` to assign a feature style. Use the layer's `featureVisibility` for temporary highlighting or hiding and the layer collection's `globalHider` to hide objects across layers.
+
+Core extends OpenLayers features with `getOriginalStyle()`. This returns the assigned style even while `getStyle()` returns a highlight or an empty style for a hidden feature.
 
 ```javascript
-import { LayerCollection, VectorLayer } from '@vcmap/core';
-import { Feature } from 'ol';
-import { LineString } from 'ol/geom';
-import { Style, Stroke } from 'ol/style';
+import '@vcmap/core';
+import Feature from 'ol/Feature.js';
+import LineString from 'ol/geom/LineString.js';
+import { Style, Stroke } from 'ol/style.js';
 
-const collection = new LayerCollection();
-const layer = new VectorLayer({});
-collection.add(layer);
-
-const features = [
-  new Feature({
-    geometry: new LineString([
-      [0, 0],
-      [1, 0],
-    ]),
-  }),
-  new Feature({
-    geometry: new LineString([
-      [0, 0],
-      [0, 1],
-    ]),
-  }),
-];
-
-const featureStyle = new Style({
-  stroke: new Stroke({ color: '#000000', widht: 1 }),
+const feature = new Feature(
+  new LineString([
+    [0, 0],
+    [1, 0],
+  ]),
+);
+const line = new Style({
+  stroke: new Stroke({ color: '#000000', width: 1 }),
 });
-features.forEach((f) => {
-  f.setStyle(featureStyle);
-});
-
-const [id1, id2] = layer.addFeatures(features);
-// the first feature is red
-layer.featureVisibility.highlight({
-  [id1]: new Style({ stroke: new Storke({ color: '#FF0000', width: 4 }) }),
-});
-
-// the second feature is hidden
-collection.globalHider.hideObjects([id2]);
-
-features.forEach((f) => {
-  assert(f.getStyle() === featureStyle);
-  assert(!f.getStyleFunction()().includes(featureStyle));
-});
+feature.setStyle(line);
+const original = feature.getOriginalStyle(); // line
 ```
 
 ## Arrows
@@ -128,11 +96,11 @@ const style = new ArrowStyle({
 });
 ```
 
-### Arcs
+## Arcs
 
 The `ArcStyle` is a special kind of `ArrowStyle`. It will render an _arc_ from
 the first point to the last point of LineString geometries. If the geometries have
-3D coordinates, the arcs will be 3D as well (otherwise they are drapped onto the terrain).
+3D coordinates, the arcs will be 3D as well (otherwise they are draped onto the terrain).
 Usage is the same as an arrow style:
 
 ```javascript

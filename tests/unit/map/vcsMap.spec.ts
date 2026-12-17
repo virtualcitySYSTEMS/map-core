@@ -299,6 +299,21 @@ describe('VcmMap', () => {
       expect(map.active).to.be.false;
     });
 
+    it('should not initialize or show the map, if a listener of the loading state deactivates it', async () => {
+      map.mapElement.style.display = 'none';
+      const initialize = sandbox.spy(map, 'initialize');
+      map.stateChanged.addEventListener((state) => {
+        if (state === MapState.LOADING) {
+          map.deactivate();
+        }
+      });
+      await map.activate();
+      expect(map.active).to.be.false;
+      expect(map.loading).to.be.false;
+      expect(initialize).to.not.have.been.called;
+      expect(map.mapElement.style).to.have.property('display', 'none');
+    });
+
     it('should remove display none from the map element', async () => {
       await map.activate();
       expect(map.mapElement.style).to.have.property('display', '');
@@ -359,6 +374,67 @@ describe('VcmMap', () => {
         expect(map.active).to.be.false;
         listener();
       });
+    });
+  });
+
+  describe('activating a map, which cannot be initialized', () => {
+    let map: VcsMap;
+    let initialize: sinon.SinonStub;
+    let stateChanged: sinon.SinonSpy;
+
+    async function activate(): Promise<unknown> {
+      try {
+        await map.activate();
+      } catch (error) {
+        return error;
+      }
+      return undefined;
+    }
+
+    beforeEach(() => {
+      map = new VcsMap({});
+      initialize = sandbox
+        .stub(map, 'initialize')
+        .rejects(new Error('WebGL is not supported'));
+      stateChanged = sandbox.spy();
+      map.stateChanged.addEventListener(stateChanged);
+    });
+
+    afterEach(() => {
+      map.destroy();
+    });
+
+    it('should reject with the error and fail the map', async () => {
+      expect(await activate())
+        .to.be.an.instanceOf(Error)
+        .and.to.have.property('message', 'WebGL is not supported');
+      expect(map.failed).to.be.true;
+      expect(map.loading).to.be.false;
+      expect(map.active).to.be.false;
+      expect(stateChanged.args.map(([state]) => state as MapState)).to.eql([
+        MapState.LOADING,
+        MapState.INACTIVE,
+        MapState.FAILED,
+      ]);
+    });
+
+    it('should hide the map element', async () => {
+      await activate();
+      expect(map.mapElement.style).to.have.property('display', 'none');
+    });
+
+    it('should reject without initializing the map again', async () => {
+      await activate();
+      expect(await activate()).to.be.an.instanceOf(Error);
+      expect(initialize).to.have.been.calledOnce;
+    });
+
+    it('should stay failed, if the map is deactivated', async () => {
+      await activate();
+      stateChanged.resetHistory();
+      map.deactivate();
+      expect(map.failed).to.be.true;
+      expect(stateChanged).to.not.have.been.called;
     });
   });
 

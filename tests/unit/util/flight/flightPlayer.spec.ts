@@ -6,7 +6,9 @@ import { getVcsEventSpy, setCesiumMap } from '../../helpers/cesiumHelpers.js';
 import type { FlightPlayer, CesiumMap } from '../../../../index.js';
 import {
   FlightInstance,
+  OpenlayersMap,
   VcsApp,
+  Viewpoint,
   createFlightPlayer,
 } from '../../../../index.js';
 
@@ -52,6 +54,44 @@ describe('FlightPlayer', () => {
   });
 
   describe('play', () => {
+    it('removes the map listener on stop and on destruction during playback', () => {
+      const initial = cesiumMap.stateChanged.numberOfListeners;
+      FP.play();
+      FP.pause();
+      FP.play();
+      expect(cesiumMap.stateChanged.numberOfListeners).to.equal(initial + 1);
+      FP.stop();
+      expect(cesiumMap.stateChanged.numberOfListeners).to.equal(initial);
+      FP.play();
+      FP.destroy();
+      expect(cesiumMap.stateChanged.numberOfListeners).to.equal(initial);
+    });
+
+    it('releases the flight controls before transferring the viewpoint to 2D', async () => {
+      const map = new OpenlayersMap({ name: '2d' });
+      app.maps.add(map);
+      const viewpoint = new Viewpoint({
+        groundPosition: [13, 52],
+        distance: 200,
+      });
+      sandbox.stub(cesiumMap, 'getViewpoint').resolves(viewpoint);
+      try {
+        FP.play();
+        raisePostRender(cesiumMap);
+        expect(cesiumMap.movementApiCallsDisabled).to.be.true;
+        await app.maps.setActiveMap(map.name);
+        expect(FP.state).to.equal('stopped');
+        expect(map.movementApiCallsDisabled).to.be.false;
+        const center = map.getViewpointSync()?.groundPosition;
+        expect(center?.[0]).to.be.closeTo(13, 1e-6);
+        expect(center?.[1]).to.be.closeTo(52, 1e-6);
+      } finally {
+        app.maps.remove(map);
+        map.destroy();
+        await app.maps.setActiveMap(cesiumMap.name);
+      }
+    });
+
     it('should not play invalid flight', async () => {
       const invalidFP = await createFlightPlayer(new FlightInstance({}), app);
       invalidFP.play();
@@ -226,10 +266,16 @@ describe('FlightPlayer', () => {
   });
 
   describe('manipulation the flights collection', () => {
-    it('should destroy the player, when adding a flight with the same name to the app', () => {
+    it('should destroy the player, when adding another flight with the same name to the app', () => {
+      const spy = getVcsEventSpy(FP.destroyed, sandbox);
+      app.flights.add(new FlightInstance({ name: flight.name }));
+      expect(spy).to.have.been.called;
+    });
+
+    it('should keep the player, when adding the flight itself to the app', () => {
       const spy = getVcsEventSpy(FP.destroyed, sandbox);
       app.flights.add(flight);
-      expect(spy).to.have.been.called;
+      expect(spy).to.not.have.been.called;
     });
 
     it('should destroy the player when removing the flight', async () => {
